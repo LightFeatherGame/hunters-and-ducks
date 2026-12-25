@@ -31,7 +31,7 @@ PhaseStats FrameProfiler::Compute(const std::array<float, kWindow>& values, size
 }
 
 void FrameProfiler::OpenLog() {
-    if (m_opened) return;
+    if (m_opened || !m_writeCsvRows) return;
     m_opened = true;
     m_log.open("profiler.csv", std::ios::out | std::ios::trunc);
     if (m_log) {
@@ -42,7 +42,7 @@ void FrameProfiler::OpenLog() {
 
 void FrameProfiler::BeginFrame(double nowMs) {
     if (!m_enabled) return;
-    if (!m_opened) OpenLog();
+    if (m_writeCsvRows && !m_opened) OpenLog();
     m_frameStartMs = nowMs;
     m_waitEndMs = m_inputEndMs = m_simEndMs = m_renderEndMs = m_presentEndMs = nowMs;
     if (m_windowStartMs <= 0.0) m_windowStartMs = nowMs;
@@ -104,14 +104,14 @@ void FrameProfiler::RecordSample(const FrameSample& sample) {
     m_stats.fps = (m_stats.frame.avgMs > 0.0f) ? (1000.0f / m_stats.frame.avgMs) : 0.0f;
     m_stats.windowSeconds = static_cast<float>(m_count) * (m_stats.frame.avgMs / 1000.0f);
 
-    if (m_log) {
-        if (m_writeCsvRows) {
-            m_log << m_totalFrames << ','
-                  << std::fixed << std::setprecision(3)
-                  << s.dtMs << ',' << s.waitMs << ',' << s.inputMs << ','
-                  << s.simMs << ',' << s.renderMs << ',' << s.presentMs << ','
-                  << s.frameMs << ',' << (m_lastSpike ? 1 : 0) << '\n';
-        }
+    // File logging is opt-in (SetWriteCsvRows). It is off by default to avoid
+    // periodic disk flush stalls on the game thread.
+    if (m_log && m_writeCsvRows) {
+        m_log << m_totalFrames << ','
+              << std::fixed << std::setprecision(3)
+              << s.dtMs << ',' << s.waitMs << ',' << s.inputMs << ','
+              << s.simMs << ',' << s.renderMs << ',' << s.presentMs << ','
+              << s.frameMs << ',' << (m_lastSpike ? 1 : 0) << '\n';
         if (m_lastSpike) {
             m_log << "# SPIKE frame=" << m_totalFrames
                   << " total=" << std::fixed << std::setprecision(3) << s.frameMs
