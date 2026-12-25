@@ -145,10 +145,9 @@ void FrameProfiler::RecordSample(const FrameSample& sample) {
     m_lastSpike = s.frameMs > kSpikeFrameMs || s.simMs > kSpikePhaseMs ||
                   s.renderMs > kSpikePhaseMs || s.presentMs > kSpikePhaseMs;
 
-    // Close any still-open sections so they contribute to this frame.
-    for (size_t i = 0; i < m_sectionCount; ++i) {
-        if (m_sections[i].open) End(static_cast<uint32_t>(i));
-    }
+    // Note: sections should be closed by their owners before RecordSample().
+    // We intentionally do not auto-close here to avoid closing sections that
+    // legitimately span across this sampling point.
 
     m_samples[m_index] = s;
     m_wait[m_index] = s.waitMs;

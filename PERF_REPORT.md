@@ -81,6 +81,12 @@ CSV columns:
 
 Profiler overlay: **F3** toggles. Shows FPS/frame, engine phases, renderer draw stats, and custom sections (`last/avg/max ms`).
 
+## Fix applied
+
+- **Cause (confirmed):** with the flip-model waitable swap chain, frame-latency waiting was only enabled in "low latency" mode. In default mode the CPU could queue ahead up to the configured frame latency, causing intermittent `Present` stalls/jitter (profiler showed `render/present` spikes up to ~126 ms while CPU `update/scene3d/ui` stayed near 0).
+- **Fix:** `Engine::TickFrame()` now waits on the DXGI waitable swap-chain object whenever available (`WaitForFrameLatency()`), not only in low-latency mode. Low-latency still controls the queue depth (`SetMaximumFrameLatency` 1 vs 2).
+- **Profiler fix:** corrected a measurement bug where `RecordSample()` closed the active `update` section early; `update` timing is now measured across the full game update.
+
 ## Suggested next checks
 
 - Capture a gameplay CSV (not just menu) to measure `sim.ducks/sim.fx/scene3d` under real load.

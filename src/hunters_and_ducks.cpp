@@ -80,7 +80,6 @@ void HuntersAndDucks::OnResize(int width, int height) {
 
 void HuntersAndDucks::Update(float dt, Input& input) {
     if (dt > tmg::kMaxDeltaSeconds) dt = tmg::kMaxDeltaSeconds;
-    m_profiler.Begin(m_profUpdate);
     SyncInputContext(input);
 
     if (input.WasPressed(0x72)) { // F3 toggles profiler overlay
@@ -100,6 +99,7 @@ void HuntersAndDucks::Update(float dt, Input& input) {
             m_profiler.RecordSample(s);
         }
     }
+    m_profiler.Begin(m_profUpdate);
 
     // Short rumble feedback: always stops, even on the death screen.
     if (m_vibrationTimer > 0.0f) {
