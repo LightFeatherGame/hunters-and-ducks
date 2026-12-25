@@ -1,0 +1,901 @@
+﻿// Procedural 3D scene: mesh generation, world queries and the 3D draw pass.
+// Geometry, palette and world layout come from include/game_config.h; no
+// external assets are loaded, every mesh is built once at startup.
+#include "hunters_and_ducks.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <random>
+#include <vector>
+
+using namespace lightfeather;
+
+namespace {
+
+constexpr float kPi = 3.14159265359f;
+constexpr float kTwoPi = 6.28318530718f;
+
+float SmoothStep(float edge0, float edge1, float x) {
+    if (edge1 <= edge0) {
+        return x >= edge1 ? 1.0f : 0.0f;
+    }
+
+    const float t = Clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+Color MixColor(const Color& a, const Color& b, float t) {
+    return { a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t,
+             a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t };
+}
+
+Color ScaleColor(const Color& c, float s) {
+    return { c.r * s, c.g * s, c.b * s, c.a };
+}
+
+// ------------------------------------------------------------
+// Mesh builder: flat-shaded indexed triangles, computed normals.
+// ------------------------------------------------------------
+class MeshBuilder {
+public:
+    std::vector<Vertex3D> vertices;
+    std::vector<uint32_t> indices;
+
+    void AddTriangle(const Vec3& a, const Vec3& b, const Vec3& c, const Color& color) {
+        const Vec3 n = Cross(b - a, c - a);
+        const float len = Length(n);
+        if (len <= 0.00001f) {
+            return;
+        }
+        const Vec3 nn = n * (1.0f / len);
+        const uint32_t base = (uint32_t)vertices.size();
+        vertices.push_back({ a.x, a.y, a.z, nn.x, nn.y, nn.z, color.r, color.g, color.b, color.a });
+        vertices.push_back({ b.x, b.y, b.z, nn.x, nn.y, nn.z, color.r, color.g, color.b, color.a });
+        vertices.push_back({ c.x, c.y, c.z, nn.x, nn.y, nn.z, color.r, color.g, color.b, color.a });
+        indices.push_back(base);
+        indices.push_back(base + 1);
+        indices.push_back(base + 2);
+    }
+
+    void AddQuad(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, const Color& color) {
+        AddTriangle(a, b, c, color);
+        AddTriangle(a, c, d, color);
+    }
+
+    void AddBoxBounds(float x0, float y0, float z0, float x1, float y1, float z1,
+                      const Color& color) {
+        // Front (+Z)
+        AddQuad({ x0, y0, z1 }, { x1, y0, z1 }, { x1, y1, z1 }, { x0, y1, z1 }, color);
+        // Back (-Z)
+        AddQuad({ x1, y0, z0 }, { x0, y0, z0 }, { x0, y1, z0 }, { x1, y1, z0 }, color);
+        // Right (+X)
+        AddQuad({ x1, y0, z1 }, { x1, y0, z0 }, { x1, y1, z0 }, { x1, y1, z1 }, color);
+        // Left (-X)
+        AddQuad({ x0, y0, z0 }, { x0, y0, z1 }, { x0, y1, z1 }, { x0, y1, z0 }, color);
+        // Top (+Y)
+        AddQuad({ x0, y1, z1 }, { x1, y1, z1 }, { x1, y1, z0 }, { x0, y1, z0 }, color);
+        // Bottom (-Y)
+        AddQuad({ x0, y0, z0 }, { x1, y0, z0 }, { x1, y0, z1 }, { x0, y0, z1 }, color);
+    }
+
+    void AddBox(const Vec3& center, const Vec3& half, const Color& color) {
+        AddBoxBounds(center.x - half.x, center.y - half.y, center.z - half.z,
+                     center.x + half.x, center.y + half.y, center.z + half.z, color);
+    }
+
+    // Cylinder / frustum / cone along +Y starting at `base`.
+    void AddCylinder(const Vec3& base, float rBottom, float rTop, float height, int segments,
+                     const Color& sideColor, const Color& capColor,
+                     bool bottomCap = false, bool topCap = false) {
+        if (segments < 3 || height <= 0.0f) {
+            return;
+        }
+        const float y0 = base.y;
+        const float y1 = base.y + height;
+        for (int i = 0; i < segments; ++i) {
+            const float a0 = kTwoPi * (float)i / (float)segments;
+            const float a1 = kTwoPi * (float)(i + 1) / (float)segments;
+            const float c0 = std::cos(a0), s0 = std::sin(a0);
+            const float c1 = std::cos(a1), s1 = std::sin(a1);
+            const Vec3 b0{ base.x + c0 * rBottom, y0, base.z + s0 * rBottom };
+            const Vec3 b1{ base.x + c1 * rBottom, y0, base.z + s1 * rBottom };
+            const Vec3 t0{ base.x + c0 * rTop, y1, base.z + s0 * rTop };
+            const Vec3 t1{ base.x + c1 * rTop, y1, base.z + s1 * rTop };
+            AddQuad(b0, t0, t1, b1, sideColor);
+            if (bottomCap && rBottom > 0.0001f) {
+                AddTriangle({ base.x, y0, base.z }, b0, b1, capColor);
+            }
+            if (topCap && rTop > 0.0001f) {
+                AddTriangle({ base.x, y1, base.z }, t1, t0, capColor);
+            }
+        }
+    }
+
+    // Tube / tapered tube along +Z, used for gun barrels.
+    void AddTubeZ(float cx, float cy, float z0, float z1, float r0, float r1, int segments,
+                  const Color& sideColor, const Color& capColor, bool frontCap = false) {
+        if (segments < 3 || z1 <= z0) {
+            return;
+        }
+
+        for (int i = 0; i < segments; ++i) {
+            const float a0 = kTwoPi * (float)i / (float)segments;
+            const float a1 = kTwoPi * (float)(i + 1) / (float)segments;
+            const float c0 = std::cos(a0), s0 = std::sin(a0);
+            const float c1 = std::cos(a1), s1 = std::sin(a1);
+            const Vec3 p00{ cx + c0 * r0, cy + s0 * r0, z0 };
+            const Vec3 p01{ cx + c1 * r0, cy + s1 * r0, z0 };
+            const Vec3 p10{ cx + c0 * r1, cy + s0 * r1, z1 };
+            const Vec3 p11{ cx + c1 * r1, cy + s1 * r1, z1 };
+            AddQuad(p00, p01, p11, p10, sideColor);
+            if (frontCap) {
+                AddTriangle({ cx, cy, z1 }, p10, p11, capColor);
+            }
+        }
+    }
+
+    template <typename ColorFn>
+    void AddEllipsoidColored(const Vec3& center, const Vec3& radii, int latSeg, int lonSeg,
+                             ColorFn colorFn) {
+        if (latSeg < 2 || lonSeg < 3) return;
+        auto pointAt = [&](float phi, float theta) -> Vec3 {
+            const float cp = std::cos(phi);
+            const float sp = std::sin(phi);
+            return { center.x + cp * std::cos(theta) * radii.x,
+                     center.y + sp * radii.y,
+                     center.z + cp * std::sin(theta) * radii.z };
+        };
+        for (int lat = 0; lat < latSeg; ++lat) {
+            const float phi0 = -kPi * 0.5f + kPi * (float)lat / (float)latSeg;
+            const float phi1 = -kPi * 0.5f + kPi * (float)(lat + 1) / (float)latSeg;
+            for (int lon = 0; lon < lonSeg; ++lon) {
+                const float theta0 = kTwoPi * (float)lon / (float)lonSeg;
+                const float theta1 = kTwoPi * (float)(lon + 1) / (float)lonSeg;
+                const Vec3 p0 = pointAt(phi0, theta0);
+                const Vec3 p1 = pointAt(phi0, theta1);
+                const Vec3 p2 = pointAt(phi1, theta1);
+                const Vec3 p3 = pointAt(phi1, theta0);
+                const Vec3 mid = (p0 + p1 + p2 + p3) * 0.25f;
+                AddQuad(p0, p3, p2, p1, colorFn(mid));
+            }
+        }
+    }
+
+    void AddEllipsoid(const Vec3& center, const Vec3& radii, int latSeg, int lonSeg,
+                      const Color& color) {
+        AddEllipsoidColored(center, radii, latSeg, lonSeg,
+                            [&](const Vec3&) -> Color { return color; });
+    }
+
+    Renderer::MeshId Commit(Renderer& renderer) {
+        if (vertices.empty() || indices.empty()) return Renderer::InvalidMesh;
+        return renderer.CreateMesh(vertices.data(), (int)vertices.size(),
+                                   indices.data(), (int)indices.size());
+    }
+};
+
+// ------------------------------------------------------------
+// Terrain / pond queries (shared with the simulation)
+// ------------------------------------------------------------
+using namespace game;
+
+float PondDistance(float x, float z) {
+    const float dx = (x - World::kPondCenterX) / World::kPondRadiusX;
+    const float dz = (z - World::kPondCenterZ) / World::kPondRadiusZ;
+    return std::sqrt(dx * dx + dz * dz);
+}
+
+// ------------------------------------------------------------
+// Landscape
+// ------------------------------------------------------------
+void BuildTerrainMesh(MeshBuilder& mb) {
+    constexpr int cellsX = 52;
+    constexpr int cellsZ = 44;
+    constexpr float xMin = -78.0f, xMax = 78.0f;
+    constexpr float zMin = -88.0f, zMax = 36.0f;
+
+    auto terrainColor = [](float x, float z, float h) -> Color {
+        const float d = PondDistance(x, z);
+        if (h < World::kWaterLevel + 0.004f) {
+            const float deep = Clamp((World::kWaterLevel - h) / 0.75f, 0.0f, 1.0f);
+            return MixColor({ 0.24f, 0.28f, 0.21f, 1.0f }, { 0.07f, 0.17f, 0.23f, 1.0f }, deep);
+        }
+        if (d < 1.15f) {
+            const float v = 0.5f + 0.5f * std::sin(x * 0.7f + z * 0.5f);
+            return MixColor(Colors::kSand, { 0.66f, 0.59f, 0.42f, 1.0f }, v * 0.6f);
+        }
+        const float n = 0.5f + 0.30f * std::sin(x * 0.21f + 0.4f) * std::cos(z * 0.17f - 0.7f)
+                      + 0.20f * std::sin((x + z) * 0.37f);
+        Color c = Colors::kGrass;
+        if (n < 0.40f) c = Colors::kGrassDark;
+        else if (n > 0.66f) c = Colors::kGrassLight;
+        const float high = SmoothStep(1.3f, 3.0f, h);
+        if (high > 0.0f) {
+            Color hill = n > 0.55f ? Colors::kHillB : Colors::kHillA;
+            hill = MixColor(hill, Colors::kHillFar, Clamp((d - 2.2f) / 1.1f, 0.0f, 1.0f));
+            c = MixColor(c, hill, high);
+        }
+        return c;
+    };
+
+    auto pointAt = [](float x, float z) -> Vec3 {
+        return { x, game::TerrainHeight(x, z), z };
+    };
+
+    for (int iz = 0; iz < cellsZ; ++iz) {
+        const float z0 = zMin + (zMax - zMin) * (float)iz / (float)cellsZ;
+        const float z1 = zMin + (zMax - zMin) * (float)(iz + 1) / (float)cellsZ;
+        for (int ix = 0; ix < cellsX; ++ix) {
+            const float x0 = xMin + (xMax - xMin) * (float)ix / (float)cellsX;
+            const float x1 = xMin + (xMax - xMin) * (float)(ix + 1) / (float)cellsX;
+            const Vec3 p00 = pointAt(x0, z0);
+            const Vec3 p10 = pointAt(x1, z0);
+            const Vec3 p01 = pointAt(x0, z1);
+            const Vec3 p11 = pointAt(x1, z1);
+            const Vec3 c0 = (p00 + p01 + p11) * (1.0f / 3.0f);
+            const Vec3 c1 = (p00 + p11 + p10) * (1.0f / 3.0f);
+            mb.AddTriangle(p00, p01, p11, terrainColor(c0.x, c0.z, c0.y));
+            mb.AddTriangle(p00, p11, p10, terrainColor(c1.x, c1.z, c1.y));
+        }
+    }
+}
+
+void BuildWaterMesh(MeshBuilder& mb) {
+    constexpr int rings = 8;
+    constexpr int segs = 48;
+    const float cx = World::kPondCenterX;
+    const float cz = World::kPondCenterZ;
+    const float rx = World::kPondRadiusX * 1.035f;
+    const float rz = World::kPondRadiusZ * 1.035f;
+    const float y = World::kWaterLevel;
+
+    auto ringPoint = [&](int ring, int seg) -> Vec3 {
+        const float r = (float)ring / (float)rings;
+        const float a = kTwoPi * (float)seg / (float)segs;
+        return { cx + std::cos(a) * rx * r, y, cz + std::sin(a) * rz * r };
+    };
+    for (int ring = 0; ring < rings; ++ring) {
+        const float rMid = ((float)ring + 0.5f) / (float)rings;
+        Color c = MixColor(Colors::kWaterDeep, Colors::kWater, Clamp(rMid * 1.28f, 0.0f, 1.0f));
+        c = MixColor(c, Colors::kWaterLight, SmoothStep(0.72f, 1.0f, rMid) * 0.42f);
+        for (int seg = 0; seg < segs; ++seg) {
+            const Vec3 inner0 = ringPoint(ring, seg);
+            const Vec3 inner1 = ringPoint(ring, seg + 1);
+            const Vec3 outer0 = ringPoint(ring + 1, seg);
+            const Vec3 outer1 = ringPoint(ring + 1, seg + 1);
+            mb.AddQuad(inner0, inner1, outer1, outer0, c);
+        }
+    }
+}
+
+void BuildDockMesh(MeshBuilder& mb) {
+    const float halfW = World::kDockHalfWidth;
+    const float topY = World::kDockTopY;
+    const float zFar = World::kDockFarZ;
+    const float zNear = World::kDockNearZ;
+
+    // Cross planks.
+    const float plankDepth = 0.40f;
+    const float plankGap = 0.085f;
+    int plankIndex = 0;
+    for (float z = zFar + 0.22f; z + plankDepth * 0.5f <= zNear; z += plankDepth + plankGap) {
+        const float z0 = z - plankDepth * 0.5f;
+        const float z1 = z + plankDepth * 0.5f;
+        const float inset = (plankIndex % 3 == 0) ? 0.035f : 0.0f;
+        Color c = (plankIndex % 2 == 0) ? Colors::kDockWood : Colors::kDockWoodDark;
+        c = ScaleColor(c, 0.92f + 0.14f * std::sin((float)plankIndex * 1.7f));
+        mb.AddBoxBounds(-halfW + inset, topY - 0.075f, z0,
+                         halfW - inset, topY, z1, c);
+        ++plankIndex;
+    }
+
+    // Longitudinal support beams under the planks.
+    for (float bx : { -1.55f, 0.0f, 1.55f }) {
+        mb.AddBoxBounds(bx - 0.09f, topY - 0.21f, zFar + 0.1f,
+                        bx + 0.09f, topY - 0.075f, zNear - 0.1f, Colors::kDockPost);
+    }
+
+    // Posts and low side rails.
+    for (int i = 0; i < 5; ++i) {
+        const float pz = zFar + 0.55f + (float)i * 4.15f;
+        for (int side = -1; side <= 1; side += 2) {
+            const float px = (float)side * (halfW - 0.10f);
+            mb.AddBoxBounds(px - 0.085f, -0.70f, pz - 0.085f,
+                            px + 0.085f, 1.08f, pz + 0.085f, Colors::kDockPost);
+            mb.AddBoxBounds(px - 0.11f, 1.08f, pz - 0.11f,
+                            px + 0.11f, 1.15f, pz + 0.11f, Colors::kDockWoodDark);
+        }
+    }
+    for (int side = -1; side <= 1; side += 2) {
+        const float px = (float)side * (halfW - 0.10f);
+        mb.AddBoxBounds(px - 0.06f, 0.86f, zFar + 0.35f,
+                        px + 0.06f, 0.95f, zNear - 0.15f, Colors::kDockWood);
+        mb.AddBoxBounds(px - 0.05f, 0.54f, zFar + 0.35f,
+                        px + 0.05f, 0.61f, zNear - 0.15f, Colors::kDockWoodDark);
+    }
+}
+
+void AddPine(MeshBuilder& mb, const Vec3& base, float height, float widthMul, std::mt19937& rng) {
+    const Color trunk = MixColor(Colors::kTrunk, Colors::kDockPost, RandFloat(rng, 0.0f, 0.5f));
+    mb.AddCylinder(base, 0.17f * widthMul, 0.10f * widthMul, height * 0.34f, 6,
+                   trunk, trunk, false, true);
+    for (int layer = 0; layer < 3; ++layer) {
+        const float t = (float)layer / 2.0f;
+        const float baseY = height * (0.19f + 0.215f * (float)layer);
+        const float radius = height * (0.27f - 0.070f * (float)layer) * widthMul;
+        const float coneH = height * (0.40f - 0.055f * (float)layer);
+        Color c = (layer % 2 == 0) ? Colors::kPineA : Colors::kPineB;
+        c = ScaleColor(c, 0.92f + 0.10f * t + RandFloat(rng, -0.03f, 0.03f));
+        mb.AddCylinder({ base.x, base.y + baseY, base.z }, radius, 0.0f, coneH, 7,
+                       c, c, true, false);
+    }
+}
+
+void AddLeafyTree(MeshBuilder& mb, const Vec3& base, float height, float widthMul,
+                  std::mt19937& rng) {
+    const Color trunk = MixColor(Colors::kTrunk, Colors::kDockPost, RandFloat(rng, 0.0f, 0.4f));
+    mb.AddCylinder(base, 0.19f * widthMul, 0.11f * widthMul, height * 0.62f, 6,
+                   trunk, trunk, false, true);
+    const float canopyY = base.y + height * 0.74f;
+    const float r = height * 0.27f * widthMul;
+    mb.AddEllipsoid({ base.x, canopyY, base.z }, { r, r * 0.82f, r }, 6, 8, Colors::kLeafA);
+    mb.AddEllipsoid({ base.x - r * 0.62f, canopyY - r * 0.22f, base.z + r * 0.18f },
+                    { r * 0.68f, r * 0.58f, r * 0.68f }, 5, 8, Colors::kLeafB);
+    mb.AddEllipsoid({ base.x + r * 0.58f, canopyY - r * 0.10f, base.z - r * 0.28f },
+                    { r * 0.66f, r * 0.60f, r * 0.66f }, 5, 8, Colors::kLeafA);
+    mb.AddEllipsoid({ base.x + r * 0.10f, canopyY + r * 0.48f, base.z + r * 0.22f },
+                    { r * 0.58f, r * 0.52f, r * 0.58f }, 5, 8,
+                    MixColor(Colors::kLeafA, Colors::kLeafB, 0.55f));
+}
+
+void BuildPlantsMesh(MeshBuilder& mb) {
+    std::mt19937 rng(20260424u);
+
+    auto aroundPond = [&](float d) -> Vec3 {
+        const float ang = RandFloat(rng, 0.0f, kTwoPi);
+        return { World::kPondCenterX + std::cos(ang) * World::kPondRadiusX * d,
+                 0.0f,
+                 World::kPondCenterZ + std::sin(ang) * World::kPondRadiusZ * d };
+    };
+    auto onDockLane = [](float x, float z) -> bool {
+        return std::fabs(x) < 4.2f && z > 2.0f && z < 25.0f;
+    };
+    auto inBounds = [](const Vec3& p) -> bool {
+        return std::fabs(p.x) < 74.0f && p.z > -82.0f && p.z < 28.0f;
+    };
+
+    // Pines around the lake and on the far hills.
+    for (int placed = 0; placed < 44;) {
+        Vec3 p = aroundPond(RandFloat(rng, 1.18f, 2.72f));
+        if (!inBounds(p) || onDockLane(p.x, p.z)) continue;
+        if (p.z > 14.0f && std::fabs(p.x) < 8.0f) continue;
+        const float y = game::TerrainHeight(p.x, p.z);
+        if (y < World::kWaterLevel + 0.04f) continue;
+        p.y = y - 0.06f;
+        AddPine(mb, p, RandFloat(rng, 5.4f, 10.5f), RandFloat(rng, 0.85f, 1.15f), rng);
+        ++placed;
+    }
+
+    // Broadleaf trees closer to the shore.
+    for (int placed = 0; placed < 24;) {
+        Vec3 p = aroundPond(RandFloat(rng, 1.18f, 2.25f));
+        if (!inBounds(p) || onDockLane(p.x, p.z)) continue;
+        if (p.z > 12.0f && std::fabs(p.x) < 7.5f) continue;
+        const float y = game::TerrainHeight(p.x, p.z);
+        if (y < World::kWaterLevel + 0.04f) continue;
+        p.y = y - 0.05f;
+        AddLeafyTree(mb, p, RandFloat(rng, 4.4f, 7.4f), RandFloat(rng, 0.9f, 1.2f), rng);
+        ++placed;
+    }
+
+    // Bushes.
+    for (int placed = 0; placed < 34;) {
+        Vec3 p = aroundPond(RandFloat(rng, 1.06f, 1.55f));
+        if (!inBounds(p) || onDockLane(p.x, p.z)) continue;
+        const float y = game::TerrainHeight(p.x, p.z);
+        if (y < World::kWaterLevel + 0.02f) continue;
+        const int lobes = 2 + RandInt(rng, 0, 1);
+        for (int i = 0; i < lobes; ++i) {
+            const float ox = (i == 0) ? 0.0f : RandFloat(rng, -0.8f, 0.8f);
+            const float oz = (i == 0) ? 0.0f : RandFloat(rng, -0.8f, 0.8f);
+            const float rx = RandFloat(rng, 0.65f, 1.25f);
+            const float ry = RandFloat(rng, 0.45f, 0.85f);
+            const Color c = (i % 2 == 0) ? Colors::kBush : Colors::kLeafA;
+            mb.AddEllipsoid({ p.x + ox, y + ry * 0.72f, p.z + oz },
+                            { rx, ry, rx * RandFloat(rng, 0.85f, 1.15f) }, 5, 7, c);
+        }
+        ++placed;
+    }
+
+    // Rocks along the bank.
+    for (int placed = 0; placed < 22;) {
+        Vec3 p = aroundPond(RandFloat(rng, 1.02f, 1.48f));
+        if (!inBounds(p) || onDockLane(p.x, p.z)) continue;
+        const float y = game::TerrainHeight(p.x, p.z);
+        if (y < World::kWaterLevel) continue;
+        const float rx = RandFloat(rng, 0.45f, 1.25f);
+        const float ry = RandFloat(rng, 0.28f, 0.68f);
+        const float rz = RandFloat(rng, 0.5f, 1.25f);
+        const Color c = ScaleColor(Colors::kRock, RandFloat(rng, 0.82f, 1.06f));
+        mb.AddEllipsoid({ p.x, y + ry * 0.42f, p.z }, { rx, ry, rz }, 5, 7, c);
+        ++placed;
+    }
+
+    // Cattail / reed clusters at the water's edge.
+    for (int placed = 0; placed < 30;) {
+        Vec3 p = aroundPond(RandFloat(rng, 0.93f, 1.035f));
+        if (!inBounds(p) || onDockLane(p.x, p.z)) continue;
+        if (p.z > 10.0f && std::fabs(p.x) < 5.0f) continue;
+        const int stems = 4 + RandInt(rng, 0, 3);
+        for (int s = 0; s < stems; ++s) {
+            const float ox = RandFloat(rng, -0.42f, 0.42f);
+            const float oz = RandFloat(rng, -0.42f, 0.42f);
+            const float h = RandFloat(rng, 1.15f, 2.05f);
+            const Color stem = ScaleColor(Colors::kReed, RandFloat(rng, 0.82f, 1.08f));
+            const Vec3 base{ p.x + ox, World::kWaterLevel - 0.28f, p.z + oz };
+            mb.AddCylinder(base, 0.040f, 0.028f, h, 5, stem, stem, false, false);
+            mb.AddCylinder({ base.x, base.y + h - 0.22f, base.z }, 0.070f, 0.060f, 0.34f,
+                           5, Colors::kReedTip, Colors::kReedTip, true, true);
+        }
+        ++placed;
+    }
+
+    // Lily pads and a few blossoms on the calm water.
+    for (int placed = 0; placed < 26;) {
+        Vec3 p = aroundPond(RandFloat(rng, 0.32f, 0.82f));
+        if (std::fabs(p.x) < 3.0f && p.z > 2.5f) {
+            continue;
+        }
+        const float r = RandFloat(rng, 0.24f, 0.44f);
+        const float y = World::kWaterLevel + 0.006f;
+        mb.AddCylinder({ p.x, y, p.z }, r, r, 0.025f, 12, Colors::kLily, Colors::kLily,
+                       true, true);
+        if (RandFloat(rng, 0.0f, 1.0f) < 0.38f) {
+            mb.AddEllipsoid({ p.x + r * 0.15f, y + 0.09f, p.z - r * 0.10f },
+                            { 0.16f, 0.09f, 0.16f }, 4, 7, Colors::kLilyFlower);
+            mb.AddEllipsoid({ p.x + r * 0.15f, y + 0.15f, p.z - r * 0.10f },
+                            { 0.06f, 0.05f, 0.06f }, 3, 5, Colors::kFlashWarm);
+        }
+        ++placed;
+    }
+}
+
+void BuildCloudsMesh(MeshBuilder& mb) {
+    struct CloudSpec {
+        float x, y, z, rx, ry, rz;
+    };
+    const CloudSpec clouds[] = {
+        { -38.0f, 38.0f, -88.0f, 13.0f, 3.2f, 6.0f },
+        {  24.0f, 45.0f, -96.0f, 16.0f, 3.8f, 7.0f },
+        { -66.0f, 31.0f, -66.0f, 10.0f, 2.6f, 5.0f },
+        {  62.0f, 35.0f, -72.0f, 12.0f, 3.0f, 6.0f },
+        {  -6.0f, 52.0f, -108.0f, 18.0f, 3.6f, 7.0f },
+        {  86.0f, 42.0f, -92.0f, 11.0f, 2.8f, 5.5f },
+        { -96.0f, 44.0f, -92.0f, 14.0f, 3.0f, 6.0f }
+    };
+    for (const auto& c : clouds) {
+        mb.AddEllipsoid({ c.x, c.y, c.z }, { c.rx, c.ry, c.rz }, 5, 8, Colors::kCloud);
+        mb.AddEllipsoid({ c.x - c.rx * 0.55f, c.y - c.ry * 0.22f, c.z + 0.5f },
+                        { c.rx * 0.62f, c.ry * 0.78f, c.rz * 0.80f }, 4, 7, Colors::kCloud);
+        mb.AddEllipsoid({ c.x + c.rx * 0.50f, c.y - c.ry * 0.12f, c.z - 0.8f },
+                        { c.rx * 0.66f, c.ry * 0.84f, c.rz * 0.86f }, 4, 7, Colors::kCloud);
+        mb.AddEllipsoid({ c.x + c.rx * 0.08f, c.y + c.ry * 0.55f, c.z + 0.3f },
+                        { c.rx * 0.46f, c.ry * 0.72f, c.rz * 0.62f }, 4, 7, Colors::kCloud);
+    }
+}
+
+// ------------------------------------------------------------
+// Ducks
+// ------------------------------------------------------------
+void AddWingPanel(MeshBuilder& mb, float x0, float x1,
+                  float zLead0, float zLead1, float zTrail0, float zTrail1,
+                  float yTop0, float yTop1, float yBot0, float yBot1, const Color& c) {
+    const Vec3 aT{ x0, yTop0, zLead0 };
+    const Vec3 bT{ x1, yTop1, zLead1 };
+    const Vec3 cT{ x1, yTop1, zTrail1 };
+    const Vec3 dT{ x0, yTop0, zTrail0 };
+    const Vec3 aB{ x0, yBot0, zLead0 };
+    const Vec3 bB{ x1, yBot1, zLead1 };
+    const Vec3 cB{ x1, yBot1, zTrail1 };
+    const Vec3 dB{ x0, yBot0, zTrail0 };
+    mb.AddQuad(aT, bT, cT, dT, c); // top
+    mb.AddQuad(dB, cB, bB, aB, c); // bottom
+    mb.AddQuad(aB, bB, bT, aT, c); // leading edge
+    mb.AddQuad(cB, dB, dT, cT, c); // trailing edge
+    mb.AddQuad(bB, cB, cT, bT, c); // tip
+    mb.AddQuad(aB, aT, dT, dB, c); // root
+}
+
+void BuildDuckBodyMesh(MeshBuilder& mb, const game::DuckType& s) {
+    const Color eye{ 0.035f, 0.035f, 0.040f, 1.0f };
+    // Body (breast on the front, body color behind).
+    mb.AddEllipsoidColored({ 0.0f, 0.0f, 0.0f }, { 0.40f, 0.31f, 0.72f }, 8, 12,
+        [&](const Vec3& p) -> Color {
+            if (p.z > 0.10f && p.y < 0.16f) {
+                return s.breast;
+            }
+            return s.body;
+        });
+    // Tail feathers.
+    mb.AddEllipsoid({ 0.0f, 0.10f, -0.64f }, { 0.24f, 0.12f, 0.38f }, 5, 8, s.tail);
+    mb.AddEllipsoid({ 0.0f, 0.19f, -0.86f }, { 0.13f, 0.07f, 0.22f }, 4, 6, s.tail);
+    // Neck and collar ring.
+    mb.AddEllipsoid({ 0.0f, 0.14f, 0.55f }, { 0.19f, 0.27f, 0.20f }, 7, 10, s.head);
+    mb.AddEllipsoid({ 0.0f, 0.25f, 0.635f }, { 0.178f, 0.045f, 0.178f }, 4, 10,
+                    s.featherHighlight);
+    // Head, bill and eyes.
+    mb.AddEllipsoid({ 0.0f, 0.32f, 0.79f }, { 0.225f, 0.215f, 0.225f }, 8, 10, s.head);
+    mb.AddEllipsoid({ 0.0f, 0.275f, 1.015f }, { 0.115f, 0.058f, 0.21f }, 5, 8, s.beak);
+    mb.AddEllipsoid({  0.168f, 0.365f, 0.925f }, { 0.036f, 0.036f, 0.036f }, 4, 6, eye);
+    mb.AddEllipsoid({ -0.168f, 0.365f, 0.925f }, { 0.036f, 0.036f, 0.036f }, 4, 6, eye);
+}
+
+void BuildDuckWingMesh(MeshBuilder& mb, const game::DuckType& s) {
+    // Wing extends along +X from the hinge; z is the chord (forward is +Z).
+    AddWingPanel(mb, 0.00f, 0.36f,  0.32f,  0.36f, -0.34f, -0.44f,
+                 0.030f, 0.045f, -0.020f, -0.004f, s.wing);
+    AddWingPanel(mb, 0.36f, 0.60f,  0.36f,  0.34f, -0.44f, -0.47f,
+                 0.045f, 0.038f, -0.004f, -0.012f, s.wingPatch);
+    AddWingPanel(mb, 0.60f, 0.88f,  0.34f,  0.14f, -0.47f, -0.44f,
+                 0.038f, 0.028f, -0.012f, -0.020f, s.wing);
+    AddWingPanel(mb, 0.88f, 1.12f,  0.14f, -0.10f, -0.44f, -0.30f,
+                 0.028f, 0.012f, -0.020f, -0.016f, s.tail);
+}
+
+// ------------------------------------------------------------
+// First-person shotgun, particles, feather and ripple meshes
+// ------------------------------------------------------------
+void BuildGunMesh(MeshBuilder& mb) {
+    const Color wood = Colors::kGunWood;
+    const Color woodDark = Colors::kGunWoodDark;
+    const Color metal = Colors::kGunMetal;
+    const Color metalDark = Colors::kGunMetalDark;
+    const Color gold = Colors::kGunGold;
+
+    // Stock and butt pad.
+    mb.AddBoxBounds(-0.080f, -0.100f, -0.22f, 0.080f, 0.065f, -0.165f, woodDark);
+    mb.AddBoxBounds(-0.075f, -0.092f, -0.165f, 0.075f, 0.058f, 0.23f, wood);
+    mb.AddBoxBounds(-0.062f, -0.105f, -0.10f, 0.062f, -0.085f, 0.18f, woodDark);
+
+    // Receiver and top rib.
+    mb.AddBoxBounds(-0.060f, -0.045f, 0.20f, 0.060f, 0.085f, 0.50f, metal);
+    mb.AddBoxBounds(-0.024f, 0.085f, 0.22f, 0.024f, 0.100f, 0.47f, metalDark);
+    mb.AddBoxBounds(-0.063f, 0.036f, 0.435f, 0.063f, 0.058f, 0.470f, gold);
+    mb.AddBoxBounds(-0.062f, 0.000f, 0.275f, -0.060f, 0.040f, 0.410f, gold);
+    mb.AddBoxBounds( 0.060f, 0.000f, 0.275f,  0.062f, 0.040f, 0.410f, gold);
+    mb.AddBoxBounds(-0.036f, -0.066f, 0.255f, 0.036f, -0.045f, 0.420f, metalDark);
+
+    // Wooden fore-end / pump.
+    mb.AddBoxBounds(-0.075f, -0.075f, 0.56f, 0.075f, 0.010f, 0.83f, wood);
+    for (int i = 0; i < 4; ++i) {
+        const float z = 0.59f + (float)i * 0.06f;
+        mb.AddBoxBounds(-0.078f, -0.078f, z, 0.078f, -0.058f, z + 0.022f, woodDark);
+    }
+
+    // Twin barrels and muzzle rings.
+    for (int side = -1; side <= 1; side += 2) {
+        const float bx = (float)side * 0.031f;
+        mb.AddTubeZ(bx, 0.055f, 0.47f, 0.93f, 0.031f, 0.031f, 8, metal, metalDark, false);
+        mb.AddTubeZ(bx, 0.055f, 0.895f, 0.96f, 0.038f, 0.038f, 8, metalDark, metalDark, true);
+        mb.AddTubeZ(bx, 0.055f, 0.875f, 0.895f, 0.040f, 0.040f, 8, gold, gold, false);
+    }
+
+    // Front bead sight.
+    mb.AddBoxBounds(-0.010f, 0.088f, 0.875f, 0.010f, 0.104f, 0.900f, gold);
+    mb.AddBoxBounds(-0.050f, 0.085f, 0.500f, 0.050f, 0.100f, 0.540f, metalDark);
+}
+
+void BuildFeatherMesh(MeshBuilder& mb) {
+    const Color white = Colors::kWhite;
+    const Vec3 center{ 0.0f, 0.0f, 0.0f };
+    const Vec3 pts[6] = {
+        {  0.00f,  0.62f, 0.0f },
+        {  0.26f,  0.17f, 0.0f },
+        {  0.18f, -0.28f, 0.0f },
+        {  0.00f, -0.64f, 0.0f },
+        { -0.18f, -0.28f, 0.0f },
+        { -0.26f,  0.17f, 0.0f }
+    };
+    for (int i = 0; i < 6; ++i) {
+        mb.AddTriangle(center, pts[(i + 1) % 6], pts[i], white);
+    }
+    // Thin quill down the middle.
+    mb.AddBoxBounds(-0.028f, -0.58f, -0.012f, 0.028f, 0.58f, 0.012f, white);
+}
+
+void BuildParticleMesh(MeshBuilder& mb) {
+    mb.AddEllipsoid({ 0.0f, 0.0f, 0.0f }, { 0.42f, 0.56f, 0.42f }, 3, 5, Colors::kWhite);
+}
+
+void BuildRippleMesh(MeshBuilder& mb) {
+    constexpr int segs = 40;
+    const Color white = Colors::kWhite;
+    for (int i = 0; i < segs; ++i) {
+        const float a0 = kTwoPi * (float)i / (float)segs;
+        const float a1 = kTwoPi * (float)(i + 1) / (float)segs;
+        const Vec3 in0{ std::cos(a0) * 0.86f, 0.0f, std::sin(a0) * 0.86f };
+        const Vec3 in1{ std::cos(a1) * 0.86f, 0.0f, std::sin(a1) * 0.86f };
+        const Vec3 out0{ std::cos(a0), 0.0f, std::sin(a0) };
+        const Vec3 out1{ std::cos(a1), 0.0f, std::sin(a1) };
+        mb.AddQuad(in0, in1, out1, out0, white);
+    }
+}
+
+struct RippleSite {
+    float x, z;
+};
+constexpr RippleSite kRippleSites[] = {
+    {  -7.5f,  -8.5f },
+    {   6.5f, -15.0f },
+    { -15.0f, -19.0f },
+    {  12.0f,  -5.5f },
+    {   2.5f, -24.0f }
+};
+
+} // namespace
+
+// ------------------------------------------------------------
+// World queries shared with the simulation
+// ------------------------------------------------------------
+namespace game {
+
+bool IsOverWater(float x, float z) {
+    return PondDistance(x, z) < 1.0f;
+}
+
+float TerrainHeight(float x, float z) {
+    const float d = PondDistance(x, z);
+    if (d < 1.0f) {
+        // Pond bed: smooth bowl safely below the water plane.
+        const float k = 1.0f - Clamp(d, 0.0f, 1.0f);
+        return World::kWaterLevel - 0.055f - 0.35f * k - 0.58f * k * k;
+    }
+    const float rise = SmoothStep(0.0f, 1.0f, Clamp((d - 1.0f) / 0.70f, 0.0f, 1.0f));
+    float h = World::kWaterLevel + 0.025f + rise * 0.30f;
+    const float farRise = SmoothStep(1.40f, 3.00f, d);
+    if (farRise > 0.0f) {
+        const float waves = 0.60f + 0.25f * std::sin(x * 0.09f + 0.7f)
+                                 + 0.15f * std::sin(z * 0.11f - 0.4f);
+        h += farRise * 4.5f * waves;
+    }
+    h += 0.08f * std::sin(x * 0.16f) * std::cos(z * 0.13f) * SmoothStep(1.0f, 1.4f, d);
+    return h;
+}
+
+} // namespace game
+
+// ------------------------------------------------------------
+// Scene mesh creation
+// ------------------------------------------------------------
+void HuntersAndDucks::BuildSceneMeshes(Renderer& renderer) {
+    if (m_sceneBuilt) {
+        return;
+    }
+
+    MeshBuilder terrain;
+    BuildTerrainMesh(terrain);
+    m_terrainMesh = terrain.Commit(renderer);
+
+    MeshBuilder water;
+    BuildWaterMesh(water);
+    m_waterMesh = water.Commit(renderer);
+
+    MeshBuilder dock;
+    BuildDockMesh(dock);
+    m_dockMesh = dock.Commit(renderer);
+
+    MeshBuilder plants;
+    BuildPlantsMesh(plants);
+    m_plantsMesh = plants.Commit(renderer);
+
+    MeshBuilder clouds;
+    BuildCloudsMesh(clouds);
+    m_cloudsMesh = clouds.Commit(renderer);
+
+    MeshBuilder ripple;
+    BuildRippleMesh(ripple);
+    m_rippleMesh = ripple.Commit(renderer);
+
+    MeshBuilder gun;
+    BuildGunMesh(gun);
+    m_gunMesh = gun.Commit(renderer);
+
+    MeshBuilder feather;
+    BuildFeatherMesh(feather);
+    m_featherMesh = feather.Commit(renderer);
+
+    MeshBuilder particle;
+    BuildParticleMesh(particle);
+    m_particleMesh = particle.Commit(renderer);
+
+    for (int i = 0; i < game::kDuckTypeCount; ++i) {
+        MeshBuilder body;
+        BuildDuckBodyMesh(body, game::kDuckTypes[i]);
+        m_duckBodyMesh[i] = body.Commit(renderer);
+
+        MeshBuilder wing;
+        BuildDuckWingMesh(wing, game::kDuckTypes[i]);
+        m_duckWingMesh[i] = wing.Commit(renderer);
+    }
+
+    m_sceneBuilt = true;
+}
+
+// ------------------------------------------------------------
+// Camera helpers
+// ------------------------------------------------------------
+lightfeather::Vec3 HuntersAndDucks::AimDirection() const {
+    const lightfeather::Mat4 rot = lightfeather::RotationY(m_yaw) *
+                            lightfeather::RotationX(m_pitch + m_recoil);
+    return lightfeather::Normalize(lightfeather::TransformDir(rot, lightfeather::Vec3{ 0.0f, 0.0f, 1.0f }));
+}
+
+lightfeather::Mat4 HuntersAndDucks::CameraWorldMatrix() const {
+    return lightfeather::Translation(game::World::kCameraPos) *
+           lightfeather::RotationY(m_yaw) *
+           lightfeather::RotationX(m_pitch + m_recoil);
+}
+
+lightfeather::Mat4 HuntersAndDucks::GunLocalMatrix() const {
+    const float kick = m_gunRecoil;
+    const float bobX = std::sin(m_sceneTime * 1.30f) * 0.006f;
+    const float bobY = std::cos(m_sceneTime * 1.70f) * 0.005f;
+    const lightfeather::Vec3 pos{ 0.30f + bobX,
+                           -0.27f + bobY + 0.020f * kick,
+                           0.52f - game::Rules::kRecoilGunKick * kick };
+    return lightfeather::Translation(pos) *
+           lightfeather::RotationY(-0.045f) *
+           lightfeather::RotationX(0.020f + game::Rules::kRecoilGunKick * kick) *
+           lightfeather::RotationZ(-0.030f + game::Rules::kRecoilGunTilt * kick);
+}
+
+lightfeather::Mat4 HuntersAndDucks::GunWorldMatrix() const {
+    return CameraWorldMatrix() * GunLocalMatrix();
+}
+
+// ------------------------------------------------------------
+// 3D render pass
+// ------------------------------------------------------------
+void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
+    if (!renderer.IsReady() || !m_sceneBuilt) {
+        return;
+    }
+    using namespace lightfeather;
+    namespace w = game::World;
+
+    const bool firstPerson = (m_screen == Screen::Playing ||
+                              m_screen == Screen::Paused ||
+                              m_screen == Screen::GameOver ||
+                              m_screen == Screen::Victory);
+
+    Vec3 eye;
+    Vec3 forward;
+    if (firstPerson) {
+        eye = w::kCameraPos;
+        forward = AimDirection();
+    } else {
+        // Slow cinematic drift over the dock for splash, menu and options.
+        const float t = m_sceneTime;
+        eye = { std::sin(t * w::kCinematicOrbitSpeed) * w::kCinematicOrbitX,
+                w::kCinematicY,
+                w::kCinematicZ + std::cos(t * w::kCinematicOrbitSpeed * 0.7f) * 0.7f };
+        const float yaw = w::kBaseYaw +
+                          std::sin(t * w::kCinematicYawSpeed) * w::kCinematicYawSway;
+        const float pitch = 0.012f + 0.010f * std::sin(t * 0.06f);
+        forward = Normalize(TransformDir(RotationY(yaw) * RotationX(pitch),
+                                         Vec3{ 0.0f, 0.0f, 1.0f }));
+    }
+
+    const float aspect = (m_height > 0) ? (float)m_width / (float)m_height : 1.0f;
+    Render3DParams params;
+    params.view = LookAtLH(eye, eye + forward, Vec3{ 0.0f, 1.0f, 0.0f });
+    params.projection = PerspectiveFovLH(game::Rules::kFovY, aspect,
+                                         game::Rules::kNearPlane, game::Rules::kFarPlane);
+    params.cameraPos = eye;
+    params.lightDir = w::kLightDir;
+    params.lightColor = game::Colors::kSunLight;
+    params.ambientColor = game::Colors::kAmbient;
+    params.fogColor = game::Colors::kFog;
+    params.fogStart = w::kFogStart;
+    params.fogEnd = w::kFogEnd;
+    params.fogAmount = w::kFogAmount;
+    m_lastViewProj = params.projection * params.view;
+
+    renderer.Begin3D(params);
+
+    // Static landscape.
+    renderer.DrawMesh(m_terrainMesh, Mat4{});
+    renderer.DrawMesh(m_waterMesh, Mat4{}, Color{ 1.0f, 1.0f, 1.0f, 0.90f });
+    renderer.DrawMesh(m_dockMesh, Mat4{});
+    renderer.DrawMesh(m_plantsMesh, Mat4{});
+    renderer.DrawMesh(m_cloudsMesh,
+                      Translation(Vec3{ std::sin(m_sceneTime * 0.02f) * 2.5f, 0.0f, 0.0f }));
+
+    // Expanding rings on the pond.
+    for (int i = 0; i < (int)(sizeof(kRippleSites) / sizeof(kRippleSites[0])); ++i) {
+        const float phase = std::fmod(m_sceneTime * 0.16f + (float)i * 0.23f, 1.0f);
+        const float radius = 1.15f + phase * 5.5f;
+        const float alpha = (1.0f - phase) * (1.0f - phase) * 0.34f;
+        const Color tint = { game::Colors::kWaterShimmer.r, game::Colors::kWaterShimmer.g,
+                             game::Colors::kWaterShimmer.b, alpha };
+        const Mat4 world = Translation(Vec3{ kRippleSites[i].x,
+                                             w::kWaterLevel + 0.009f,
+                                             kRippleSites[i].z }) *
+                           Scaling(radius, 1.0f, radius * 0.72f);
+        renderer.DrawMesh(m_rippleMesh, world, tint);
+    }
+
+    // Animated ducks.
+    for (const auto& d : m_ducks) {
+        if (!d.active) {
+            return;
+        }
+        const int type = (d.type >= 0 && d.type < game::kDuckTypeCount) ? d.type : 0;
+        const Mat4 scaleM = Scaling(d.scale, d.scale, d.scale);
+        Mat4 bodyWorld;
+        if (!d.hit) {
+            Vec3 baseDir = d.end - d.spawn;
+            const float baseLen = Length(baseDir);
+            Vec3 fwd = baseLen > 0.001f ? baseDir * (1.0f / baseLen)
+                                        : Vec3{ 0.0f, 0.0f, -1.0f };
+            fwd.y += std::cos(d.t * kPi) * d.arc * kPi / (std::max)(baseLen, 1.0f);
+            fwd = Normalize(fwd);
+            bodyWorld = Translation(d.pos) *
+                        BasisFromForward(fwd, Vec3{ 0.0f, 1.0f, 0.0f }) *
+                        RotationZ(d.bank) * scaleM;
+        } else {
+            bodyWorld = Translation(d.pos) *
+                        RotationY(d.bankPhase + d.phase) *
+                        RotationX(d.spinAngle) *
+                        RotationZ(d.spinAngle * 0.6f) * scaleM;
+        }
+        renderer.DrawMesh(m_duckBodyMesh[type], bodyWorld);
+
+        const float hingeX = game::Rules::kDuckWingHingeX;
+        const float hingeY = game::Rules::kDuckWingHingeY;
+        const float hingeZ = game::Rules::kDuckWingHingeZ;
+        const Mat4 wingRight = Translation(Vec3{ hingeX, hingeY, hingeZ }) *
+                               RotationZ(d.wingAngle);
+        const Mat4 wingLeft = Translation(Vec3{ -hingeX, hingeY, hingeZ }) *
+                              RotationZ(-d.wingAngle) * Scaling(-1.0f, 1.0f, 1.0f);
+        renderer.DrawMesh(m_duckWingMesh[type], bodyWorld * wingRight);
+        renderer.DrawMesh(m_duckWingMesh[type], bodyWorld * wingLeft);
+    }
+
+    // Feathers, smoke, sparkles and water droplets (camera-facing).
+    for (const auto& p : m_particles) {
+        if (p.life <= 0.0f) {
+            continue;
+        }
+        const float invMax = 1.0f / (std::max)(p.maxLife, 0.001f);
+        const float lifeT = Clamp(p.life * invMax, 0.0f, 1.0f);
+        float fade = Clamp(lifeT / 0.42f, 0.0f, 1.0f);
+        if (p.shape == ParticleShape::Flash) fade = Clamp(lifeT * 1.25f, 0.0f, 1.0f);
+        Color c = p.color;
+        c.a *= fade;
+        Vec3 toCam = eye - p.pos;
+        if (Length(toCam) < 0.0001f) toCam = forward;
+        else toCam = Normalize(toCam);
+        const Mat4 facing = BasisFromForward(toCam, Vec3{ 0.0f, 1.0f, 0.0f });
+        if (p.shape == ParticleShape::Feather) {
+            const Mat4 world = Translation(p.pos) * facing * RotationZ(p.rotation) *
+                               Scaling(p.size * 1.3f, p.size * 2.0f, p.size * 1.3f);
+            renderer.DrawMesh(m_featherMesh, world, c);
+        } else {
+            float s = p.size * 1.9f;
+            if (p.shape == ParticleShape::Smoke) s = p.size * 1.25f * (1.0f + (1.0f - lifeT) * 0.8f);
+            else if (p.shape == ParticleShape::Flash) s = p.size * 1.25f;
+            const Mat4 world = Translation(p.pos) * facing * RotationZ(p.rotation) *
+                               Scaling(s, s, s);
+            renderer.DrawMesh(m_particleMesh, world, c);
+        }
+    }
+
+    // First-person shotgun only while a hunt is on screen.
+    if (firstPerson) {
+        renderer.DrawMesh(m_gunMesh, GunWorldMatrix());
+    }
+
+    renderer.End3D();
+}
+

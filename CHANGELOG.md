@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to **Hunters and Ducks** are documented in this file.
+Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-12-25
+
+### Added
+- 3D first-person duck hunting game in C++ / DirectX 11 on LightFeather Engine.
+- Procedural lakeside world: terrain, pond, dock, reeds, trees, clouds, animated ducks (Mallard / Teal / Golden), shotgun, particles and ripples.
+- 3D mesh rendering pipeline, depth buffer, directional lighting and fog via `lightfeather-renderer`; left-handed 3D math via `lightfeather-math`.
+- Post-processing chain (HDR bloom, FXAA, ACES tonemap, grading, vignette, grain, chromatic aberration) with `OFF / LOW / MEDIUM / HIGH / CINEMATIC` presets under **Settings → Video → POST FX**.
+- Mouse / keyboard / gamepad aiming with last-input-wins isolation, recoil, 2-shell shotgun, reload, muzzle flash, hit markers and score popups.
+- 5-wave quota progression, difficulty presets and high score persistence.
+- English UI (splash, menu, redesigned settings with live setup card, controls, pause, hunt over, hunt complete) on `lightfeather-ui` with DirectWrite text.
+- Configurable settings (`hunters_and_ducks.cfg/.dat/.json`) and rebindable input (`lightfeather_input.cfg`).
+- Frame profiler (`F3`, `profiler.csv`) and optional low-latency / VSync present modes.
+- Clang build script (`run.bat`) and CMake build with GitHub Actions workflow.

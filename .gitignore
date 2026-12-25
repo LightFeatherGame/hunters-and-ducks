@@ -1,0 +1,22 @@
+﻿/build/
+/build-*/
+# Actual runtime output folder used by run.bat
+# (legacy name kept just in case)
+out/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.exe
+*.obj
+*.pdb
+*.ilk
+.aiforopenide/
+
+# Runtime-generated config/save data
+hunters_and_ducks.cfg
+hunters_and_ducks.dat
+hunters_and_ducks.json
+lightfeather_input.cfg
+profiler.csv

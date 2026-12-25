@@ -1,0 +1,4 @@
+[submodule "deps/lightfeather-engine"]
+	path = deps/lightfeather-engine
+	url = https://github.com/LightFeatherGame/lightfeather-engine.git
+	branch = master

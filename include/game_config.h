@@ -1,0 +1,695 @@
+#pragma once
+#include "lightfeather_engine.h"
+#include "lightfeather_math.h"
+#include <cstdint>
+#include <cstddef>
+
+// ------------------------------------------------------------
+// Hunters and Ducks - single source of truth for game data.
+//
+// Everything that is likely to be tuned (settings defaults, difficulty
+// balance, world rules, timings, layout, palette, strings) lives here in
+// named groups. Implementation files reference these names instead of
+// scattering numeric or string literals through gameplay/UI code.
+// ------------------------------------------------------------
+
+enum class Screen {
+    Splash,
+    Menu,
+    Settings,
+    Controls,
+    Playing,
+    Paused,
+    GameOver,
+    Victory
+};
+
+enum class Difficulty {
+    Easy = 0,
+    Normal = 1,
+    Hard = 2
+};
+
+enum class PostFx {
+    Off = 0,
+    Low = 1,
+    Medium = 2,
+    High = 3,
+    Cinematic = 4
+};
+
+enum class GameAction : lightfeather::Input::ActionId {
+    MoveLeft = 1,
+    MoveRight,
+    MoveUp,
+    MoveDown,
+    Fire,
+    Confirm,
+    Cancel,
+    ToggleMouse
+};
+
+namespace game {
+
+// Release version of Hunters and Ducks (SemVer).
+constexpr const char* kGameVersion = "1.0.0";
+
+constexpr auto Aid(GameAction action) -> lightfeather::Input::ActionId {
+    return (lightfeather::Input::ActionId)action;
+}
+
+// --- Files ----------------------------------------------------
+namespace Files {
+    constexpr const char* kConfigText   = "hunters_and_ducks.cfg";
+    constexpr const char* kConfigBinary = "hunters_and_ducks.dat";
+    constexpr const char* kConfigJson   = "hunters_and_ducks.json";
+    constexpr const char* kBindings     = "lightfeather_input.cfg";
+}
+
+// --- Persistence keys & schema --------------------------------
+namespace ConfigKey {
+    constexpr const char* kDifficulty         = "settings.difficulty";
+    constexpr const char* kMouseSensitivity   = "settings.mouseSensitivity";
+    constexpr const char* kGamepadDeadZone    = "settings.gamepadDeadZone";
+    constexpr const char* kGamepadSensitivity = "settings.gamepadSensitivity";
+    constexpr const char* kInvertMouseY       = "settings.invertMouseY";
+    constexpr const char* kInvertGamepadY     = "settings.invertGamepadY";
+    constexpr const char* kLowLatency         = "settings.lowLatency";
+    constexpr const char* kVSync              = "settings.vsync";
+    constexpr const char* kShowHud            = "settings.showHud";
+    constexpr const char* kRelativeMouse      = "settings.relativeMouse";
+    constexpr const char* kVibrationLevel     = "settings.vibrationLevel";
+    constexpr const char* kVibrationLegacy    = "settings.vibration";
+    constexpr const char* kSensitivityLegacy  = "settings.sensitivityIndex";
+    constexpr const char* kDeadZoneLegacy     = "settings.deadzoneIndex";
+    constexpr const char* kHighScore          = "profile.highScore";
+    constexpr const char* kLastWave           = "profile.lastWave";
+    constexpr const char* kMetaGame           = "meta.game";
+    constexpr const char* kMetaEngine         = "meta.engine";
+    constexpr const char* kMetaVersion        = "meta.configVersion";
+    constexpr const char* kPostFx             = "settings.postFx";
+}
+
+// Maps the persisted post-FX level to the renderer preset (single source of truth).
+inline lightfeather::PostProcessPreset ToRendererPreset(PostFx fx) {
+    switch (fx) {
+    case PostFx::Off:       return lightfeather::PostProcessPreset::Off;
+    case PostFx::Low:       return lightfeather::PostProcessPreset::Low;
+    case PostFx::Medium:    return lightfeather::PostProcessPreset::Medium;
+    case PostFx::High:      return lightfeather::PostProcessPreset::High;
+    case PostFx::Cinematic: return lightfeather::PostProcessPreset::Cinematic;
+    }
+    return lightfeather::PostProcessPreset::High;
+}
+
+namespace ConfigLimit {
+    constexpr float kMouseSensitivityMin = 0.2f;
+    constexpr float kMouseSensitivityMax = 3.0f;
+    constexpr float kDeadZoneMin         = 0.0f;
+    constexpr float kDeadZoneMax         = 0.5f;
+    constexpr float kStickSensitivityMin = 0.5f;
+    constexpr float kStickSensitivityMax = 2.0f;
+    constexpr int32_t kConfigVersion     = 1;
+}
+
+// Defaults used both on first launch and by "RESET DEFAULTS".
+struct SettingsDefaults {
+    Difficulty difficulty         = Difficulty::Normal;
+    float mouseSensitivity        = 1.0f;
+    float gamepadDeadZone         = 0.18f;
+    float gamepadSensitivity      = 1.0f;
+    bool invertMouseY             = false;
+    bool invertGamepadY           = false;
+    bool lowLatency               = true;
+    bool vsync                    = true;
+    bool showHud                  = true;
+    bool relativeMouse            = true; // pointer lock for first-person aiming
+    PostFx postFx                 = PostFx::High;
+    int vibrationLevel            = 2;    // see kVibrationLevels
+};
+constexpr SettingsDefaults kDefaultSettings{};
+
+// Migration tables for old LOW/MID/HIGH index keys.
+constexpr float kLegacySensitivity[] = { 0.6f, 1.0f, 1.6f };
+constexpr float kLegacyDeadZone[]    = { 0.10f, 0.18f, 0.28f };
+constexpr int kLegacyIndexCount      = 3;
+
+struct RumbleStrength {
+    float leftMotor;
+    float rightMotor;
+};
+constexpr RumbleStrength kVibrationLevels[] = {
+    { 0.00f, 0.00f }, // OFF
+    { 0.25f, 0.15f }, // LOW
+    { 0.45f, 0.25f }, // MED
+    { 0.70f, 0.40f }  // HIGH
+};
+constexpr int kVibrationLevelCount = (int)(sizeof(kVibrationLevels) / sizeof(kVibrationLevels[0]));
+
+// --- Difficulty & balance (table-driven) ----------------------
+struct DifficultyPreset {
+    float duckSpeedMul;  // scales every duck's flight speed
+    float quotaRatio;    // fraction of the flock that must be bagged
+    int extraDucks;      // added to every wave's flock size
+    float goldenChance;  // probability a spawned duck is a golden duck
+};
+constexpr DifficultyPreset kDifficultyPresets[] = {
+    { 0.82f, 0.42f, 0, 0.14f }, // Easy
+    { 1.00f, 0.50f, 0, 0.10f }, // Normal
+    { 1.18f, 0.58f, 1, 0.08f }  // Hard
+};
+
+inline const DifficultyPreset& Preset(Difficulty difficulty) {
+    const int index = (int)difficulty;
+    if (index < 0 || index >= (int)(sizeof(kDifficultyPresets) / sizeof(kDifficultyPresets[0]))) {
+        return kDifficultyPresets[(int)Difficulty::Normal];
+    }
+    return kDifficultyPresets[index];
+}
+
+constexpr const char* kDifficultyLabels[] = { "EASY", "NORMAL", "HARD" };
+constexpr const char* kMouseModeLabels[]  = { "LOCKED", "CURSOR" };
+constexpr const char* kVibrationLabels[]  = { "OFF", "LOW", "MED", "HIGH" };
+constexpr const char* kSettingsTabs[]     = { "VIDEO", "INPUT", "PAD" };
+
+// --- Duck species (table-driven) ------------------------------
+struct DuckType {
+    const char* name;
+    int score;
+    lightfeather::Color body;
+    lightfeather::Color breast;
+    lightfeather::Color head;
+    lightfeather::Color beak;
+    lightfeather::Color wing;
+    lightfeather::Color wingPatch;
+    lightfeather::Color tail;
+    lightfeather::Color featherHighlight;
+    float scale;
+    float speed;      // world units per second before difficulty scaling
+    float flapSpeed;  // wing beats per second
+};
+constexpr int kDuckTypeMallard = 0;
+constexpr int kDuckTypeTeal = 1;
+constexpr int kDuckTypeGolden = 2;
+constexpr DuckType kDuckTypes[] = {
+    { "MALLARD", 100,
+      { 0.50f, 0.36f, 0.23f, 1.0f }, { 0.72f, 0.61f, 0.46f, 1.0f },
+      { 0.07f, 0.45f, 0.22f, 1.0f }, { 0.95f, 0.74f, 0.20f, 1.0f },
+      { 0.44f, 0.32f, 0.21f, 1.0f }, { 0.16f, 0.34f, 0.80f, 1.0f },
+      { 0.20f, 0.16f, 0.12f, 1.0f }, { 0.80f, 0.72f, 0.58f, 1.0f },
+      1.45f, 7.3f, 11.5f },
+    { "TEAL", 150,
+      { 0.40f, 0.45f, 0.48f, 1.0f }, { 0.56f, 0.42f, 0.32f, 1.0f },
+      { 0.48f, 0.20f, 0.14f, 1.0f }, { 0.16f, 0.18f, 0.20f, 1.0f },
+      { 0.36f, 0.40f, 0.44f, 1.0f }, { 0.18f, 0.68f, 0.70f, 1.0f },
+      { 0.17f, 0.17f, 0.19f, 1.0f }, { 0.66f, 0.78f, 0.82f, 1.0f },
+      1.30f, 9.2f, 13.5f },
+    { "GOLDEN", 300,
+      { 0.93f, 0.72f, 0.20f, 1.0f }, { 0.99f, 0.85f, 0.42f, 1.0f },
+      { 0.99f, 0.88f, 0.38f, 1.0f }, { 0.98f, 0.50f, 0.14f, 1.0f },
+      { 0.88f, 0.60f, 0.14f, 1.0f }, { 1.00f, 0.96f, 0.72f, 1.0f },
+      { 0.65f, 0.42f, 0.08f, 1.0f }, { 1.00f, 0.95f, 0.72f, 1.0f },
+      1.32f, 8.8f, 12.5f }
+};
+constexpr int kDuckTypeCount = (int)(sizeof(kDuckTypes) / sizeof(kDuckTypes[0]));
+
+// --- World & simulation rules ---------------------------------
+namespace Rules {
+    // Hunt structure
+    constexpr int kMaxWaves                    = 5;
+    constexpr int kBaseFlockSize               = 5;
+    constexpr int kFlockGrowthPerWave          = 1;
+    constexpr int kMaxDucks                    = 24;
+    constexpr int kMaxParticles                = 256;
+    constexpr int kMaxPopups                   = 16;
+    constexpr float kWaveStartDelay            = 1.50f;
+    constexpr float kWaveIntermission          = 1.35f;
+    constexpr float kFirstSpawnDelay           = 0.35f;
+    constexpr float kSpawnIntervalBase         = 0.58f;
+    constexpr float kSpawnIntervalPerWave      = 0.05f;
+    constexpr float kSpawnIntervalMin          = 0.30f;
+
+    // Duck flight
+    constexpr float kDuckSpawnXMin             = 30.0f;
+    constexpr float kDuckSpawnXMax             = 38.0f;
+    constexpr float kDuckSpawnYMin             = 5.0f;
+    constexpr float kDuckSpawnYMax             = 10.5f;
+    constexpr float kDuckSpawnZMin             = -14.0f;
+    constexpr float kDuckSpawnZMax             = 4.0f;
+    constexpr float kDuckEndYMin               = 4.5f;
+    constexpr float kDuckEndYMax               = 11.5f;
+    constexpr float kDuckEndZMin               = -15.0f;
+    constexpr float kDuckEndZMax               = 5.0f;
+    constexpr float kDuckCtrlPushMin           = 7.0f;
+    constexpr float kDuckCtrlPushMax           = 13.0f;
+    constexpr float kDuckCtrlYMix              = 2.2f;
+    constexpr float kDuckCtrlZJitter           = 4.5f;
+    constexpr int kDuckLengthSamples           = 16;
+    constexpr float kDuckBobAmp                = 0.32f;
+    constexpr float kDuckBobSpeed              = 3.2f;
+    constexpr float kDuckBankMax               = 0.28f;
+    constexpr float kDuckBankSpeed             = 2.6f;
+    constexpr float kDuckFlapAmp               = 0.85f;
+    constexpr float kDuckHitRadius             = 0.82f;  // multiplied by species scale
+    constexpr float kDuckSpreadCone            = 0.020f;  // extra hit radius per unit distance
+    constexpr float kDuckGroundY               = 0.16f;
+    constexpr float kDuckLingerSeconds         = 0.85f;  // landed duck lingers, then is removed
+    constexpr float kDuckFallGravity           = 18.0f;
+    constexpr float kDuckFallLift              = 1.8f;
+    constexpr float kDuckFallPush              = 1.5f;
+    constexpr float kDuckFallSpinMax           = 7.0f;
+    constexpr float kDuckWingHingeX            = 0.15f;
+    constexpr float kDuckWingHingeY            = 0.075f;
+    constexpr float kDuckWingHingeZ            = 0.02f;
+    constexpr float kMallardChance             = 0.70f; // remaining chance after teal/golden roll
+
+    // Shotgun
+    constexpr int kMaxShells                   = 2;
+    constexpr float kShellReloadTime           = 1.05f;
+    constexpr float kFireCooldown              = 0.30f;
+    constexpr float kFireBufferWindow          = 0.14f;
+    constexpr float kRecoilDecay               = 9.0f;
+    constexpr float kRecoilPitchKick           = 0.038f;
+    constexpr float kRecoilGunKick             = 0.11f;
+    constexpr float kRecoilGunTilt             = 0.20f;
+    constexpr float kMuzzleFlashSeconds        = 0.07f;
+    constexpr float kHitMarkerSeconds          = 0.16f;
+
+    // Camera & aiming
+    constexpr float kFovY                      = 1.04719755f; // 60 degrees
+    constexpr float kNearPlane                 = 0.06f;
+    constexpr float kFarPlane                  = 260.0f;
+    constexpr float kYawRange                  = 1.30f;
+    constexpr float kPitchMin                  = -0.50f;
+    constexpr float kPitchMax                  = 1.05f;
+    constexpr float kMouseAimRadians           = 0.0021f;
+    constexpr float kGamepadAimSpeed           = 1.90f; // radians/s at full deflection
+    constexpr float kKeyAimSpeed               = 1.25f;
+
+    // Particles & feedback
+    constexpr float kFeatherLifeMin            = 0.80f;
+    constexpr float kFeatherLifeMax            = 1.55f;
+    constexpr float kFeatherSpeedMin           = 0.8f;
+    constexpr float kFeatherSpeedMax           = 3.0f;
+    constexpr float kFeatherSizeMin            = 0.14f;
+    constexpr float kFeatherSizeMax            = 0.24f;
+    constexpr float kSplashLifeMin             = 0.45f;
+    constexpr float kSplashLifeMax             = 0.85f;
+    constexpr float kSplashSpeedMin            = 1.6f;
+    constexpr float kSplashSpeedMax            = 4.6f;
+    constexpr float kSplashSizeMin             = 0.07f;
+    constexpr float kSplashSizeMax             = 0.15f;
+    constexpr float kSmokeLifeMin              = 0.45f;
+    constexpr float kSmokeLifeMax              = 0.85f;
+    constexpr float kSmokeSizeMin              = 0.10f;
+    constexpr float kSmokeSizeMax              = 0.22f;
+    constexpr float kFlashLife                = 0.08f;
+    constexpr float kFlashSize                = 0.09f;
+    constexpr int kFeathersPerHit              = 16;
+    constexpr int kFeathersPerSplash           = 5;
+    constexpr int kSplashParticles             = 14;
+    constexpr int kMuzzleFlashParticles        = 3;
+    constexpr int kMuzzleSmokeParticles        = 3;
+    constexpr float kHitPopupLife              = 0.90f;
+    constexpr float kHitPopupRise              = 34.0f; // pixels over its lifetime
+}
+
+// --- Timings --------------------------------------------------
+namespace Timing {
+    constexpr float kMaxDeltaSeconds          = 0.05f;
+    constexpr float kConfigPollSeconds        = 3.0f;
+    constexpr float kSplashSeconds            = 4.0f;
+    constexpr float kEndScreenLockoutSeconds  = 0.4f;
+    constexpr float kVibrationPulseSeconds    = 0.18f;
+    constexpr float kPlayHintSeconds          = 5.0f;
+    constexpr float kReloadBlinkPeriod        = 0.55f;
+
+    // Navigation key repeat (initial hold delay, then repeat period).
+    constexpr float kVerticalRepeatDelay      = 0.35f;
+    constexpr float kVerticalRepeatPeriod     = 0.10f;
+    constexpr float kHorizontalRepeatDelay    = 0.40f;
+    constexpr float kHorizontalRepeatPeriod   = 0.16f;
+
+    // Splash & HUD animation.
+    constexpr float kSplashPromptBlinkPeriod  = 1.0f;
+    constexpr float kSplashPromptVisiblePart  = 0.70f;
+    constexpr float kTitlePulseSpeed          = 2.4f;
+}
+
+// --- Input thresholds & control rows --------------------------
+namespace Bindings {
+    constexpr float kMenuStickThreshold       = 0.55f;
+    constexpr float kGamepadTriggerThreshold  = 0.35f;
+
+    struct ControlRow {
+        GameAction action;
+        const char* label;
+    };
+    constexpr ControlRow kControlRows[] = {
+        { GameAction::MoveLeft,  "AIM LEFT"  },
+        { GameAction::MoveRight, "AIM RIGHT" },
+        { GameAction::MoveUp,    "AIM UP"    },
+        { GameAction::MoveDown,  "AIM DOWN"  },
+        { GameAction::Fire,      "FIRE"      },
+        { GameAction::Cancel,    "CANCEL"    }
+    };
+    constexpr int kControlRowCount = (int)(sizeof(kControlRows) / sizeof(kControlRows[0]));
+}
+
+// --- World layout & camera baseline ---------------------------
+namespace World {
+    inline const lightfeather::Vec3 kCameraPos{ 0.0f, 2.35f, 15.5f };
+    constexpr float kBaseYaw                  = 3.14159265f; // look toward -Z over the pond
+    constexpr float kBasePitch                = 0.075f;
+    // Pond / water / dock layout (shared by terrain, scene and landing logic).
+    constexpr float kWaterLevel               = 0.052f;
+    constexpr float kPondCenterX              = 0.0f;
+    constexpr float kPondCenterZ              = -12.0f;
+    constexpr float kPondRadiusX              = 27.0f;
+    constexpr float kPondRadiusZ              = 21.0f;
+    constexpr float kDockHalfWidth            = 2.2f;
+    constexpr float kDockTopY                 = 0.45f;
+    constexpr float kDockNearZ                = 22.5f;
+    constexpr float kDockFarZ                 = 5.2f;
+
+    inline const lightfeather::Vec3 kLightDir{ 0.45f, 0.80f, 0.35f };
+    constexpr float kFogStart                 = 46.0f;
+    constexpr float kFogEnd                   = 155.0f;
+    constexpr float kFogAmount                = 0.88f;
+    constexpr float kCinematicOrbitX          = 3.2f;
+    constexpr float kCinematicOrbitSpeed      = 0.10f;
+    constexpr float kCinematicY               = 3.0f;
+    constexpr float kCinematicZ               = 17.0f;
+    constexpr float kCinematicYawSway         = 0.30f;
+    constexpr float kCinematicYawSpeed        = 0.085f;
+}
+
+// --- Palette --------------------------------------------------
+namespace Colors {
+    // Sky / lighting
+    constexpr lightfeather::Color kSky            { 0.46f, 0.68f, 0.90f, 1.00f };
+    constexpr lightfeather::Color kFog            { 0.66f, 0.79f, 0.92f, 1.00f };
+    constexpr lightfeather::Color kSunLight       { 1.00f, 0.94f, 0.82f, 1.00f };
+    constexpr lightfeather::Color kAmbient        { 0.40f, 0.46f, 0.56f, 1.00f };
+
+    // Landscape
+    constexpr lightfeather::Color kGrass          { 0.29f, 0.50f, 0.23f, 1.00f };
+    constexpr lightfeather::Color kGrassDark      { 0.20f, 0.38f, 0.18f, 1.00f };
+    constexpr lightfeather::Color kGrassLight     { 0.37f, 0.58f, 0.28f, 1.00f };
+    constexpr lightfeather::Color kSand           { 0.58f, 0.52f, 0.36f, 1.00f };
+    constexpr lightfeather::Color kWater          { 0.14f, 0.40f, 0.58f, 1.00f };
+    constexpr lightfeather::Color kWaterDeep      { 0.10f, 0.31f, 0.48f, 1.00f };
+    constexpr lightfeather::Color kWaterLight     { 0.22f, 0.53f, 0.70f, 1.00f };
+    constexpr lightfeather::Color kWaterShimmer   { 0.74f, 0.89f, 0.95f, 1.00f };
+    constexpr lightfeather::Color kLily           { 0.20f, 0.48f, 0.28f, 1.00f };
+    constexpr lightfeather::Color kLilyFlower     { 0.95f, 0.70f, 0.78f, 1.00f };
+    constexpr lightfeather::Color kTrunk          { 0.34f, 0.25f, 0.17f, 1.00f };
+    constexpr lightfeather::Color kPineA          { 0.13f, 0.36f, 0.22f, 1.00f };
+    constexpr lightfeather::Color kPineB          { 0.18f, 0.44f, 0.26f, 1.00f };
+    constexpr lightfeather::Color kLeafA          { 0.22f, 0.47f, 0.20f, 1.00f };
+    constexpr lightfeather::Color kLeafB          { 0.31f, 0.58f, 0.24f, 1.00f };
+    constexpr lightfeather::Color kBush           { 0.18f, 0.39f, 0.19f, 1.00f };
+    constexpr lightfeather::Color kRock           { 0.46f, 0.46f, 0.44f, 1.00f };
+    constexpr lightfeather::Color kReed           { 0.32f, 0.48f, 0.22f, 1.00f };
+    constexpr lightfeather::Color kReedTip        { 0.34f, 0.22f, 0.13f, 1.00f };
+    constexpr lightfeather::Color kHillA          { 0.30f, 0.48f, 0.32f, 1.00f };
+    constexpr lightfeather::Color kHillB          { 0.34f, 0.50f, 0.38f, 1.00f };
+    constexpr lightfeather::Color kHillFar        { 0.42f, 0.56f, 0.52f, 1.00f };
+    constexpr lightfeather::Color kCloud          { 0.97f, 0.98f, 0.99f, 1.00f };
+
+    // Dock / hunter gear
+    constexpr lightfeather::Color kDockWood       { 0.48f, 0.34f, 0.21f, 1.00f };
+    constexpr lightfeather::Color kDockWoodDark   { 0.36f, 0.25f, 0.15f, 1.00f };
+    constexpr lightfeather::Color kDockPost       { 0.31f, 0.22f, 0.14f, 1.00f };
+    constexpr lightfeather::Color kGunMetal       { 0.24f, 0.26f, 0.30f, 1.00f };
+    constexpr lightfeather::Color kGunMetalDark   { 0.13f, 0.14f, 0.17f, 1.00f };
+    constexpr lightfeather::Color kGunWood        { 0.45f, 0.28f, 0.15f, 1.00f };
+    constexpr lightfeather::Color kGunWoodDark    { 0.34f, 0.20f, 0.10f, 1.00f };
+    constexpr lightfeather::Color kGunGold        { 0.95f, 0.78f, 0.30f, 1.00f };
+
+    // Particles
+    constexpr lightfeather::Color kFlashCore      { 1.00f, 0.98f, 0.80f, 1.00f };
+    constexpr lightfeather::Color kFlashWarm      { 1.00f, 0.72f, 0.22f, 1.00f };
+    constexpr lightfeather::Color kSmoke          { 0.82f, 0.83f, 0.84f, 1.00f };
+    constexpr lightfeather::Color kFeatherWhite   { 0.96f, 0.95f, 0.92f, 1.00f };
+    constexpr lightfeather::Color kSplashBlue     { 0.60f, 0.82f, 0.95f, 1.00f };
+    constexpr lightfeather::Color kDust           { 0.62f, 0.55f, 0.40f, 1.00f };
+    constexpr lightfeather::Color kWhite          { 1.00f, 1.00f, 1.00f, 1.00f };
+
+    // HUD / UI
+    constexpr lightfeather::Color kHudBar         { 0.03f, 0.06f, 0.10f, 0.74f };
+    constexpr lightfeather::Color kHudRule        { 0.95f, 0.78f, 0.38f, 0.85f };
+    constexpr lightfeather::Color kHudAccent      { 1.00f, 0.82f, 0.36f, 1.00f };
+    constexpr lightfeather::Color kHudText        { 0.95f, 0.97f, 0.98f, 1.00f };
+    constexpr lightfeather::Color kHudDim         { 0.66f, 0.75f, 0.82f, 1.00f };
+    constexpr lightfeather::Color kHudWarn        { 1.00f, 0.55f, 0.32f, 1.00f };
+    constexpr lightfeather::Color kShellBrass     { 0.95f, 0.76f, 0.30f, 1.00f };
+    constexpr lightfeather::Color kShellHull      { 0.78f, 0.22f, 0.16f, 1.00f };
+    constexpr lightfeather::Color kShellEmpty     { 0.28f, 0.32f, 0.36f, 0.80f };
+    constexpr lightfeather::Color kCrosshair      { 1.00f, 1.00f, 1.00f, 0.92f };
+    constexpr lightfeather::Color kCrosshairEdge  { 0.00f, 0.00f, 0.00f, 0.55f };
+    constexpr lightfeather::Color kHitMarker      { 1.00f, 0.45f, 0.30f, 1.00f };
+
+    constexpr lightfeather::Color kTitleGold      { 1.00f, 0.82f, 0.38f, 1.00f };
+    constexpr lightfeather::Color kTitleLight     { 0.96f, 0.98f, 1.00f, 1.00f };
+    constexpr lightfeather::Color kSubtitle       { 0.82f, 0.90f, 0.94f, 1.00f };
+    constexpr lightfeather::Color kDimText        { 0.62f, 0.72f, 0.80f, 1.00f };
+    constexpr lightfeather::Color kHintText       { 0.64f, 0.72f, 0.78f, 1.00f };
+    constexpr lightfeather::Color kHintTextDim    { 0.44f, 0.52f, 0.58f, 1.00f };
+    constexpr lightfeather::Color kSettingsHint   { 0.74f, 0.82f, 0.88f, 1.00f };
+    constexpr lightfeather::Color kStatsText      { 0.74f, 0.82f, 0.88f, 1.00f };
+    constexpr lightfeather::Color kOverlayDim     { 0.00f, 0.02f, 0.05f, 0.34f };
+    constexpr lightfeather::Color kPauseDim       { 0.00f, 0.02f, 0.05f, 0.55f };
+    constexpr lightfeather::Color kDefeatTitle    { 1.00f, 0.42f, 0.34f, 1.00f };
+    constexpr lightfeather::Color kDefeatScore    { 0.92f, 0.95f, 0.98f, 1.00f };
+    constexpr lightfeather::Color kDefeatBest     { 0.62f, 0.85f, 0.68f, 1.00f };
+    constexpr lightfeather::Color kVictoryTitle   { 0.55f, 1.00f, 0.62f, 1.00f };
+    constexpr lightfeather::Color kVictoryScore   { 0.94f, 0.96f, 0.90f, 1.00f };
+    constexpr lightfeather::Color kVictoryBest    { 0.72f, 0.95f, 0.75f, 1.00f };
+
+    constexpr lightfeather::Color kUiAccent       { 0.86f, 0.58f, 0.22f, 1.00f };
+    constexpr lightfeather::Color kUiFocus        { 1.00f, 0.86f, 0.42f, 1.00f };
+    constexpr lightfeather::Color kUiPanel        { 0.04f, 0.06f, 0.09f, 0.88f };
+    constexpr lightfeather::Color kUiPanelBorder  { 0.46f, 0.35f, 0.18f, 1.00f };
+    constexpr lightfeather::Color kUiText         { 0.95f, 0.97f, 0.98f, 1.00f };
+    constexpr lightfeather::Color kUiTextDim      { 0.62f, 0.70f, 0.78f, 1.00f };
+    constexpr lightfeather::Color kUiItemFill     { 0.07f, 0.09f, 0.13f, 0.86f };
+    constexpr lightfeather::Color kUiItemBorder   { 0.28f, 0.25f, 0.20f, 0.90f };
+    constexpr lightfeather::Color kUiGlow         { 0.86f, 0.58f, 0.22f, 0.25f };
+    constexpr lightfeather::Color kUiShadow       { 0.00f, 0.00f, 0.00f, 0.50f };
+
+    // Settings screen accents
+    constexpr lightfeather::Color kSettingsFrame      { 0.05f, 0.07f, 0.10f, 0.82f };
+    constexpr lightfeather::Color kSettingsFrameEdge  { 0.78f, 0.56f, 0.22f, 0.95f };
+    constexpr lightfeather::Color kSettingsFrameInner { 0.10f, 0.13f, 0.18f, 0.72f };
+    constexpr lightfeather::Color kSettingsAccent     { 1.00f, 0.78f, 0.32f, 1.00f };
+    constexpr lightfeather::Color kSettingsAccentDim  { 0.92f, 0.62f, 0.24f, 0.35f };
+    constexpr lightfeather::Color kSettingsCard       { 0.03f, 0.05f, 0.08f, 0.58f };
+    constexpr lightfeather::Color kSettingsCardEdge   { 0.36f, 0.42f, 0.48f, 0.45f };
+    constexpr lightfeather::Color kSettingsValue      { 0.98f, 0.94f, 0.82f, 1.00f };
+}
+
+// --- Layout (design resolution 1280x720, anchored to the viewport) ---
+namespace Layout {
+    constexpr int kFontMinHeight             = 10;
+    constexpr int kFontMaxHeight             = 96;
+    constexpr float kBlockToPixelRatio       = 5.25f;
+    constexpr float kGlowAlpha               = 0.24f;
+    constexpr float kGlowOffset              = 2.0f;
+
+    // HUD
+    constexpr float kHudHeight               = 48.0f;
+    constexpr float kHudRuleHeight           = 2.0f;
+    constexpr float kHudPadX                 = 20.0f;
+    constexpr float kHudTopY                 = 10.0f;
+    constexpr float kHudLabelHeight          = 12.0f;
+    constexpr float kHudValueHeight          = 22.0f;
+    constexpr float kHudBlockWidth           = 190.0f;
+    constexpr float kHudWaveBlockX           = 230.0f;
+    constexpr float kHudBagBlockX            = 420.0f;
+    constexpr float kHudReloadY              = 66.0f;
+    constexpr float kShellW                  = 11.0f;
+    constexpr float kShellH                  = 24.0f;
+    constexpr float kShellCapH               = 7.0f;
+    constexpr float kShellGap                = 8.0f;
+    constexpr float kShellRightPad           = 26.0f;
+    constexpr float kShellLabelOffsetX       = 84.0f;
+
+    // Crosshair / hit marker
+    constexpr float kCrossArmLen             = 10.0f;
+    constexpr float kCrossGap                = 4.0f;
+    constexpr float kCrossThick              = 2.0f;
+    constexpr float kCrossDot                = 2.0f;
+    constexpr float kHitMarkerSize           = 13.0f;
+    constexpr float kHitMarkerThick          = 2.5f;
+
+    // Wave banner
+    constexpr float kWaveBannerY             = 220.0f;
+    constexpr float kWaveBannerSubY          = 278.0f;
+    constexpr float kWaveBannerSize          = 7.5f;
+    constexpr float kWaveBannerSubSize       = 3.4f;
+
+    // Splash
+    constexpr float kSplashTitleY            = 238.0f;
+    constexpr float kSplashSubtitleY         = 300.0f;
+    constexpr float kSplashPromptY           = 466.0f;
+    constexpr float kSplashFooterFromBottom  = 44.0f;
+    constexpr float kSplashTitleSize         = 8.0f;
+    constexpr float kSplashSubtitleSize      = 3.4f;
+    constexpr float kSplashPromptSize        = 4.2f;
+    constexpr float kSplashFooterSize        = 2.6f;
+
+    // Main menu
+    constexpr float kMenuTitleY              = 110.0f;
+    constexpr float kMenuSubtitleY           = 168.0f;
+    constexpr float kMenuPanelWidth          = 460.0f;
+    constexpr float kMenuPanelSideMargin     = 100.0f;
+    constexpr float kMenuPanelTop            = 250.0f;
+    constexpr float kMenuPanelFramePadX      = 20.0f;
+    constexpr float kMenuPanelFramePadY      = 24.0f;
+    constexpr float kMenuPanelHeight         = 200.0f;
+    constexpr float kMenuHintFromBottom      = 60.0f;
+    constexpr float kMenuTitleSize           = 7.0f;
+    constexpr float kMenuSubtitleSize        = 3.2f;
+
+    // Settings & Controls
+    constexpr float kScreenTitleY            = 85.0f;
+    constexpr float kScreenTitleSize         = 6.0f;
+    constexpr float kFormPanelWidth          = 560.0f;
+    constexpr float kFormPanelSideMargin     = 80.0f;
+    constexpr float kFormPanelTop            = 158.0f;
+    constexpr float kFormPanelFramePadX      = 16.0f;
+    constexpr float kFormPanelFramePadY      = 24.0f;
+    constexpr float kFormPanelBottomMargin   = 72.0f;
+    constexpr float kFormTabsToContent       = 46.0f;
+    constexpr float kFormActionsFromBottom   = 172.0f;
+    constexpr float kFormHintFromBottom      = 52.0f;
+    constexpr float kFormFooterFromBottom    = 26.0f;
+    constexpr float kRebindPanelWidth        = 560.0f;
+    constexpr float kRebindPanelHeight       = 150.0f;
+    constexpr float kRebindLine1OffsetY      = -34.0f;
+    constexpr float kRebindLine2OffsetY      = 10.0f;
+
+    // Pause
+    constexpr float kPausePanelWidth         = 440.0f;
+    constexpr float kPausePanelHeight        = 350.0f;
+    constexpr float kPauseTitleOffsetY       = -128.0f;
+    constexpr float kPauseStatsOffsetY       = -86.0f;
+    constexpr float kPauseColumnOffsetY      = -44.0f;
+    constexpr float kPauseColumnWidth        = 340.0f;
+
+    // End-of-run overlays
+    constexpr float kEndPanelWidth           = 560.0f;
+    constexpr float kEndPanelHeight          = 350.0f;
+    constexpr float kEndTitleOffsetY         = -118.0f;
+    constexpr float kEndStatusOffsetY        = -78.0f;
+    constexpr float kEndScoreOffsetY         = -48.0f;
+    constexpr float kEndBestOffsetY          = -22.0f;
+    constexpr float kEndButtonsSpacing       = 138.0f;
+
+    // UI theme
+    constexpr float kUiItemHeight            = 32.0f;
+    constexpr float kUiSpacing               = 4.0f;
+}
+
+// --- User-visible strings (English) ---------------------------
+namespace Text {
+    constexpr const char* kGameTitle         = "HUNTERS AND DUCKS";
+    constexpr const char* kTagline           = "3D LAKESIDE SHOOTING";
+    constexpr const char* kEngineCredit      = "LIGHTFEATHER ENGINE";
+    constexpr const char* kDirectXCredit     = "DIRECTX 11  -  DIRECTWRITE TEXT";
+    constexpr const char* kPressEnter        = "PRESS ENTER";
+    constexpr const char* kMainMenu          = "MAIN MENU";
+    constexpr const char* kSettings          = "SETTINGS";
+    constexpr const char* kSettingsSubtitle  = "TUNE YOUR HUNT";
+    constexpr const char* kCategoryLabel     = "CATEGORY";
+    constexpr const char* kCurrentSetup     = "CURRENT SETUP";
+    constexpr const char* kControls          = "CONTROLS";
+    constexpr const char* kPaused            = "PAUSED";
+    constexpr const char* kGameOver          = "HUNT OVER";
+    constexpr const char* kVictory           = "HUNT COMPLETE";
+
+    constexpr const char* kStartHunt         = "START HUNT";
+    constexpr const char* kExit              = "EXIT";
+    constexpr const char* kResetDefaults     = "RESET DEFAULTS";
+    constexpr const char* kBack              = "BACK";
+    constexpr const char* kResetKeys         = "RESET KEYS";
+    constexpr const char* kRetry             = "RETRY";
+    constexpr const char* kPlayAgain         = "HUNT AGAIN";
+    constexpr const char* kMainMenuButton    = "MAIN MENU";
+    constexpr const char* kResume            = "RESUME";
+    constexpr const char* kRestart           = "RESTART";
+    constexpr const char* kQuitToMenu        = "QUIT TO MENU";
+
+    constexpr const char* kMenuHint          = "ARROWS / WASD NAVIGATE   ENTER SELECT   MOUSE CLICK";
+    constexpr const char* kSettingsHint      = "ARROWS / WASD NAVIGATE   ENTER CHANGE   ESC BACK";
+    constexpr const char* kControlsHint      = "ENTER TO REBIND   ESC BACK";
+    constexpr const char* kBindingsSavedHint = "BINDINGS SAVED TO LIGHTFEATHER INPUT CFG";
+    constexpr const char* kRebindPrompt1     = "PRESS A KEY, MOUSE BUTTON OR PAD";
+    constexpr const char* kRebindPrompt2     = "ESC TO CANCEL";
+    constexpr const char* kNoBinding         = "NONE";
+
+    // HUD
+    constexpr const char* kScoreLabel        = "SCORE";
+    constexpr const char* kBestLabel         = "BEST";
+    constexpr const char* kWaveLabel         = "WAVE";
+    constexpr const char* kBagLabel          = "BAG";
+    constexpr const char* kReloading         = "RELOADING";
+    constexpr const char* kWaveBanner        = "WAVE %d";
+    constexpr const char* kWaveBannerQuota   = "BAG %d OF %d TO PASS";
+    constexpr const char* kQuotaPrefix       = "BAG ";
+    constexpr const char* kQuotaMiddle       = " OF ";
+    constexpr const char* kQuotaSuffix       = " TO PASS";
+    constexpr const char* kControlsPlayHint  = "MOUSE AIM   CLICK FIRE   ESC PAUSE";
+    constexpr const char* kWaveCounterFmt    = "%d / %d";
+    constexpr const char* kBagCounterFmt     = "%d / %d";
+    constexpr const char* kPopupScoreFmt     = "+%d";
+
+    // Settings widget labels
+    constexpr const char* kHudLabel          = "HUD";
+    constexpr const char* kVSyncLabel        = "VSYNC";
+    constexpr const char* kLowLatencyLabel   = "LOW LATENCY";
+    constexpr const char* kDifficultyLabel   = "DIFFICULTY";
+    constexpr const char* kMouseSensLabel    = "MOUSE SENSITIVITY";
+    constexpr const char* kInvertMouseLabel  = "INVERT MOUSE Y";
+    constexpr const char* kMouseModeLabel    = "MOUSE MODE";
+    constexpr const char* kDeadZoneLabel     = "STICK DEADZONE";
+    constexpr const char* kStickSensLabel    = "STICK SENSITIVITY";
+    constexpr const char* kInvertStickLabel  = "INVERT STICK Y";
+    constexpr const char* kVibrationLabel    = "VIBRATION";
+    constexpr const char* kPostFxLabel       = "POST FX";
+    constexpr const char* kPostFxLabels[]    = { "OFF", "LOW", "MEDIUM", "HIGH", "CINEMATIC" };
+    constexpr int kPostFxLabelCount          = 5;
+
+    // End-of-hunt status lines
+    constexpr const char* kFailedStatus      = "WAVE %d FAILED   BAG %d OF %d";
+    constexpr const char* kVictoryStatus     = "ALL %d WAVES CLEARED   SCORE %d";
+    constexpr const char* kScoreLineFmt      = "SCORE %d";
+    constexpr const char* kBestLineFmt       = "BEST %d";
+    constexpr const char* kPauseStatsFmt     = "SCORE %d   WAVE %d   BEST %d";
+
+    // Settings tab descriptions (index matches kSettingsTabs).
+    constexpr const char* kTabDescriptions[] = {
+        "HUD, POST FX, FRAME PACING AND DIFFICULTY",
+        "MOUSE AIM, INVERT AND POINTER LOCK",
+        "GAMEPAD STICK AIM, DEAD ZONE AND RUMBLE"
+    };
+
+    // Settings widget descriptions, in widget creation order.
+    constexpr const char* kHudHint           = "SHOW SCORE, WAVE, BAG AND SHELL COUNTER";
+    constexpr const char* kVSyncHint         = "SYNC PRESENT TO THE DISPLAY REFRESH";
+    constexpr const char* kLowLatencyHint    = "ONE QUEUED FRAME AND SWAP CHAIN PACING";
+    constexpr const char* kDifficultyHint    = "CHANGES DUCK SPEED, FLOCK SIZE AND BAG QUOTA";
+    constexpr const char* kMouseSensHint     = "MOUSE AIM TURN RATE IN RELATIVE MODE";
+    constexpr const char* kInvertMouseHint   = "FLIP THE VERTICAL MOUSE DIRECTION";
+    constexpr const char* kMouseModeHint     = "LOCKED = POINTER LOCK   CURSOR = POINT AND SHOOT";
+    constexpr const char* kDeadZoneHint      = "STICK DEAD ZONE: LOWER = MORE SENSITIVE";
+    constexpr const char* kStickSensHint     = "GAMEPAD AIM RESPONSE SCALE";
+    constexpr const char* kInvertStickHint   = "FLIP THE VERTICAL STICK DIRECTION";
+    constexpr const char* kPostFxHint        = "BLOOM, FXAA, TONEMAP, VIGNETTE AND COLOR GRADING";
+    constexpr const char* kVibrationHint     = "RUMBLE STRENGTH: TURN OFF IF YOUR PAD DISCONNECTS";
+    constexpr const char* kResetDefaultsHint = "RESTORE ALL SETTINGS TO THEIR DEFAULT VALUES";
+    constexpr const char* kBackHint          = "RETURN TO THE MAIN MENU (OR PRESS ESC / B)";
+}
+
+} // namespace game
