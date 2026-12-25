@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include <windows.h>
 
 namespace game {
 
@@ -38,21 +39,68 @@ struct ProfilerStats {
     uint64_t totalFrames = 0;
 };
 
-// Strict frame profiler: fixed ring buffer, no per-frame heap allocations.
-// Tracks per-phase avg/min/max over a rolling window and logs spikes/summary.
+// Flexible per-frame profiler:
+// - fixed engine phase stats (wait/input/sim/render/present/frame)
+// - dynamic named sections registered once (no per-frame heap alloc)
+// - rolling window min/avg/max/last per section
+// - optional CSV logging
 class FrameProfiler {
 public:
     static constexpr size_t kWindow = 240;
+    static constexpr size_t kMaxSections = 24;
     static constexpr float kSpikeFrameMs = 20.0f; // >20ms means below 50 FPS
     static constexpr float kSpikePhaseMs = 10.0f;
     static constexpr float kSummaryIntervalSec = 5.0f;
+    static constexpr uint32_t kInvalidSection = 0xFFFFFFFFu;
 
-    void SetWriteCsvRows(bool enabled) { m_writeCsvRows = enabled; }
+    struct Section {
+        const char* name = nullptr;
+        std::array<float, kWindow> samples{};
+        PhaseStats stats{};
+        double beginMs = 0.0;
+        float lastMs = 0.0f;
+        bool used = false;
+        bool open = false;
+    };
+
+    class Scoped {
+    public:
+        Scoped(FrameProfiler* profiler, uint32_t id) : m_profiler(profiler), m_id(id) {
+            if (m_profiler) m_profiler->Begin(m_id);
+        }
+        ~Scoped() { if (m_profiler) m_profiler->End(m_id); }
+        Scoped(const Scoped&) = delete;
+        Scoped& operator=(const Scoped&) = delete;
+        Scoped(Scoped&& other) noexcept : m_profiler(other.m_profiler), m_id(other.m_id) {
+            other.m_profiler = nullptr;
+        }
+        Scoped& operator=(Scoped&& other) noexcept {
+            if (this != &other) {
+                if (m_profiler) m_profiler->End(m_id);
+                m_profiler = other.m_profiler;
+                m_id = other.m_id;
+                other.m_profiler = nullptr;
+            }
+            return *this;
+        }
+    private:
+        FrameProfiler* m_profiler = nullptr;
+        uint32_t m_id = kInvalidSection;
+    };
 
     ~FrameProfiler();
 
+    static double NowMs();
+
+    // Register a named section once (stable id). Returns kInvalidSection if full.
+    uint32_t Register(const char* name);
+    Scoped Scope(uint32_t id) { return Scoped(this, id); }
+    void Begin(uint32_t id);
+    void End(uint32_t id);
+
     void SetEnabled(bool enabled) { m_enabled = enabled; }
     bool Enabled() const { return m_enabled; }
+    void SetWriteCsvRows(bool enabled) { m_writeCsvRows = enabled; }
 
     void BeginFrame(double nowMs);
     void MarkWaitEnd(double nowMs);
@@ -71,10 +119,14 @@ public:
     const FrameSample& LastSample() const { return m_last; }
     bool LastWasSpike() const { return m_lastSpike; }
 
+    size_t SectionCount() const { return m_sectionCount; }
+    const Section& GetSection(size_t index) const { return m_sections[index]; }
+
 private:
     static PhaseStats Compute(const std::array<float, kWindow>& values, size_t count, size_t index);
     void OpenLog();
     void WriteSummary();
+    void CommitSectionSample(uint32_t id, float ms);
 
     std::array<FrameSample, kWindow> m_samples{};
     std::array<float, kWindow> m_wait{};
@@ -83,6 +135,9 @@ private:
     std::array<float, kWindow> m_render{};
     std::array<float, kWindow> m_present{};
     std::array<float, kWindow> m_frame{};
+
+    std::array<Section, kMaxSections> m_sections{};
+    size_t m_sectionCount = 0;
 
     bool m_enabled = true;
     bool m_opened = false;

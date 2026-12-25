@@ -130,9 +130,13 @@ void HuntersAndDucks::UpdatePlaying(float dt, Input& input) {
 
     UpdateAim(dt, input);
     UpdateWeapon(dt, input);
+    m_profiler.Begin(m_profSimDucks);
     UpdateDucks(dt);
+    m_profiler.End(m_profSimDucks);
+    m_profiler.Begin(m_profSimFx);
     UpdateParticles(dt);
     UpdatePopups(dt);
+    m_profiler.End(m_profSimFx);
 
     if (m_intermissionActive) {
         m_intermissionTimer -= dt;

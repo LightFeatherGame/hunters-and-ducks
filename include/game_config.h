@@ -52,7 +52,7 @@ enum class GameAction : lightfeather::Input::ActionId {
 namespace game {
 
 // Release version of Hunters and Ducks (SemVer).
-constexpr const char* kGameVersion = "1.3.0";
+constexpr const char* kGameVersion = "1.4.0";
 
 constexpr auto Aid(GameAction action) -> lightfeather::Input::ActionId {
     return (lightfeather::Input::ActionId)action;

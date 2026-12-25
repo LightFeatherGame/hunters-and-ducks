@@ -4,6 +4,14 @@ All notable changes to **Hunters and Ducks** are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-25
+
+### Added
+- Flexible per-frame profiler: named sections (`Register/Begin/End/Scope`), rolling avg/min/max/last window, renderer draw stats in overlay, optional CSV logging with dynamic section columns.
+
+### Changed
+- Game instrumented with profiler sections (`update`, `render`, `scene3d`, `ui`, `sim.ducks`, `sim.fx`); overlay (F3) shows section timings.
+
 ## [1.3.0] - 2026-12-25
 
 ### Changed

@@ -307,27 +307,63 @@ void HuntersAndDucks::RenderProfiler(Renderer& renderer) {
         const auto& s = m_profiler.Stats();
         const auto& l = m_profiler.LastSample();
         std::snprintf(m_profilerLine1, sizeof(m_profilerLine1),
-            "FPS %5.1f  FRAME %6.2fms (avg %5.2f / max %5.2f)  SPIKES %llu",
+            "FPS %5.1f  FRAME %6.2fms (avg %5.2f / max %5.2f)  SPIKES %llu   [F3 hide]",
             s.fps, l.frameMs, s.frame.avgMs, s.frame.maxMs,
             static_cast<unsigned long long>(s.spikeCount));
         std::snprintf(m_profilerLine2, sizeof(m_profilerLine2),
-            "WAIT %5.2f  INPUT %5.2f  SIM %5.2f  RENDER %5.2f  PRESENT %5.2f ms",
-            l.waitMs, l.inputMs, l.simMs, l.renderMs, l.presentMs);
+            "WAIT %5.2f  INPUT %5.2f  SIM %5.2f  RENDER %5.2f  PRESENT %5.2f ms   (avg %.2f/%.2f/%.2f/%.2f/%.2f)",
+            l.waitMs, l.inputMs, l.simMs, l.renderMs, l.presentMs,
+            s.wait.avgMs, s.input.avgMs, s.sim.avgMs, s.render.avgMs, s.present.avgMs);
+        const auto& rs = renderer.Stats();
         std::snprintf(m_profilerLine3, sizeof(m_profilerLine3),
-            "MAX  wait %5.2f input %5.2f sim %5.2f render %5.2f present %5.2f   [F3 hide]",
-            s.wait.maxMs, s.input.maxMs, s.sim.maxMs, s.render.maxMs, s.present.maxMs);
+            "GPU/DRAWS dc=%u mesh=%u shadow=%u tris=%u   MAX frame %.2f sim %.2f render %.2f present %.2f",
+            rs.drawCalls, rs.meshDraws, rs.shadowDraws, rs.triangles,
+            s.frame.maxMs, s.sim.maxMs, s.render.maxMs, s.present.maxMs);
+
+        // Dynamic sections (game instrumentation), last/avg/max ms.
+        m_profilerLine4[0] = '\0';
+        m_profilerLine5[0] = '\0';
+        {
+            char* out = m_profilerLine4;
+            size_t cap = sizeof(m_profilerLine4);
+            size_t pos = 0;
+            int n = std::snprintf(out, cap, "SECTIONS (last/avg/max ms): ");
+            pos = (n > 0) ? (size_t)n : 0;
+            size_t shown = 0;
+            for (size_t i = 0; i < m_profiler.SectionCount(); ++i) {
+                const auto& sec = m_profiler.GetSection(i);
+                if (!sec.used || !sec.name) continue;
+                n = std::snprintf(out + pos, (pos < cap) ? (cap - pos) : 0,
+                                  "%s%s %.2f/%.2f/%.2f", (shown ? "  " : ""),
+                                  sec.name, sec.stats.lastMs, sec.stats.avgMs, sec.stats.maxMs);
+                if (n <= 0) break;
+                pos += (size_t)n;
+                if (pos >= cap - 1) { pos = cap - 1; break; }
+                ++shown;
+            }
+            if (shown == 0) std::snprintf(out, cap, "SECTIONS (last/avg/max ms): (register sections to profile)");
+        }
+        std::snprintf(m_profilerLine5, sizeof(m_profilerLine5),
+            "WINDOW %llu frames (%.1fs)   CSV logging: %s",
+            static_cast<unsigned long long>(s.frameCount), s.windowSeconds,
+            "off (SetWriteCsvRows)");
         m_profilerOverlayCounter = 10; // refresh ~6 times/sec at 60 FPS
     }
     --m_profilerOverlayCounter;
 
     const float x = 10.0f;
-    const float y = m_height - 58.0f;
-    renderer.DrawRect(x - 6.0f, y - 6.0f, 760.0f, 58.0f, { 0.0f, 0.0f, 0.0f, 0.55f });
+    const float lineH = 16.0f;
+    const float pad = 6.0f;
+    const float boxH = pad * 2.0f + lineH * 5.0f;
+    const float y = m_height - boxH - 4.0f;
+    renderer.DrawRect(x - pad, y - pad, 980.0f, boxH, { 0.0f, 0.0f, 0.0f, 0.58f });
     m_ui->DrawText(m_profilerLine1, x, y,
         m_profiler.LastWasSpike() ? lightfeather::Color{1.0f,0.45f,0.25f,1.0f}
                                   : lightfeather::Color{0.75f,0.95f,0.80f,1.0f});
-    m_ui->DrawText(m_profilerLine2, x, y + 16.0f, lightfeather::Color{0.85f, 0.90f, 0.95f, 1.0f});
-    m_ui->DrawText(m_profilerLine3, x, y + 32.0f, lightfeather::Color{0.70f, 0.78f, 0.85f, 1.0f});
+    m_ui->DrawText(m_profilerLine2, x, y + lineH, lightfeather::Color{0.85f, 0.90f, 0.95f, 1.0f});
+    m_ui->DrawText(m_profilerLine3, x, y + lineH * 2.0f, lightfeather::Color{0.80f, 0.86f, 0.92f, 1.0f});
+    m_ui->DrawText(m_profilerLine4, x, y + lineH * 3.0f, lightfeather::Color{0.95f, 0.88f, 0.68f, 1.0f});
+    m_ui->DrawText(m_profilerLine5, x, y + lineH * 4.0f, lightfeather::Color{0.68f, 0.74f, 0.82f, 1.0f});
 }
 
 void HuntersAndDucks::RenderSplash(Renderer& renderer) {
@@ -735,10 +771,15 @@ void HuntersAndDucks::Render(Renderer& renderer) {
     BuildSceneMeshes(renderer);
 
     // 3D world first (Begin3D clears depth). End3D restores the 2D pipeline.
+    m_profiler.Begin(m_profRender);
     renderer.BeginFrame(col::kSky);
+
+    m_profiler.Begin(m_profScene3D);
     RenderScene3D(renderer);
+    m_profiler.End(m_profScene3D);
 
     // 2D overlays on top of the 3D frame.
+    m_profiler.Begin(m_profUI);
     switch (m_screen) {
     case Screen::Splash:   RenderSplash(renderer);   break;
     case Screen::Menu:     RenderMenu(renderer);     break;
@@ -767,8 +808,10 @@ void HuntersAndDucks::Render(Renderer& renderer) {
         RenderVictory(renderer);
         break;
     }
+    m_profiler.End(m_profUI);
 
     RenderProfiler(renderer);
     renderer.EndFrame();
+    m_profiler.End(m_profRender);
 }
 

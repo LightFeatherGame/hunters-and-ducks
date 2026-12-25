@@ -1,5 +1,6 @@
 #include "profiler.h"
 #include <algorithm>
+#include <cstring>
 #include <iomanip>
 
 namespace game {
@@ -11,6 +12,61 @@ float MsSince(double start, double end) {
 }
 
 } // namespace
+
+double FrameProfiler::NowMs() {
+    static LARGE_INTEGER freq = {};
+    static LARGE_INTEGER start = {};
+    if (freq.QuadPart == 0) {
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&start);
+    }
+    LARGE_INTEGER now = {};
+    QueryPerformanceCounter(&now);
+    const double ticks = static_cast<double>(now.QuadPart - start.QuadPart);
+    return (ticks * 1000.0) / static_cast<double>(freq.QuadPart);
+}
+
+uint32_t FrameProfiler::Register(const char* name) {
+    if (!name || !*name) return kInvalidSection;
+    for (size_t i = 0; i < m_sectionCount; ++i) {
+        if (m_sections[i].name && std::strcmp(m_sections[i].name, name) == 0) {
+            return static_cast<uint32_t>(i);
+        }
+    }
+    if (m_sectionCount >= kMaxSections) return kInvalidSection;
+    const uint32_t id = static_cast<uint32_t>(m_sectionCount++);
+    m_sections[id].name = name;
+    m_sections[id].used = true;
+    m_sections[id].lastMs = 0.0f;
+    m_sections[id].beginMs = 0.0;
+    m_sections[id].open = false;
+    m_sections[id].samples.fill(0.0f);
+    m_sections[id].stats = PhaseStats{};
+    return id;
+}
+
+void FrameProfiler::Begin(uint32_t id) {
+    if (!m_enabled || id >= m_sectionCount) return;
+    Section& s = m_sections[id];
+    s.beginMs = NowMs();
+    s.open = true;
+}
+
+void FrameProfiler::End(uint32_t id) {
+    if (!m_enabled || id >= m_sectionCount) return;
+    Section& s = m_sections[id];
+    if (!s.open) return;
+    s.lastMs = MsSince(s.beginMs, NowMs());
+    s.open = false;
+}
+
+void FrameProfiler::CommitSectionSample(uint32_t id, float ms) {
+    if (id >= m_sectionCount) return;
+    Section& s = m_sections[id];
+    s.lastMs = ms;
+    s.samples[m_index] = ms;
+    s.stats = Compute(s.samples, m_count, (m_index + 1) % kWindow);
+}
 
 PhaseStats FrameProfiler::Compute(const std::array<float, kWindow>& values, size_t count, size_t index) {
     PhaseStats s;
@@ -35,7 +91,13 @@ void FrameProfiler::OpenLog() {
     m_opened = true;
     m_log.open("profiler.csv", std::ios::out | std::ios::trunc);
     if (m_log) {
-        m_log << "frame,dt_ms,wait_ms,input_ms,sim_ms,render_ms,present_ms,frame_ms,spike\n";
+        m_log << "frame,dt_ms,wait_ms,input_ms,sim_ms,render_ms,present_ms,frame_ms,spike";
+        for (size_t i = 0; i < m_sectionCount; ++i) {
+            if (m_sections[i].used && m_sections[i].name) {
+                m_log << ',' << m_sections[i].name << "_ms";
+            }
+        }
+        m_log << "\n";
         m_log.flush();
     }
 }
@@ -45,6 +107,11 @@ void FrameProfiler::BeginFrame(double nowMs) {
     if (m_writeCsvRows && !m_opened) OpenLog();
     m_frameStartMs = nowMs;
     m_waitEndMs = m_inputEndMs = m_simEndMs = m_renderEndMs = m_presentEndMs = nowMs;
+    for (size_t i = 0; i < m_sectionCount; ++i) {
+        m_sections[i].lastMs = 0.0f;
+        m_sections[i].open = false;
+        m_sections[i].beginMs = 0.0;
+    }
     if (m_windowStartMs <= 0.0) m_windowStartMs = nowMs;
     if (m_lastSummaryMs <= 0.0) m_lastSummaryMs = nowMs;
 }
@@ -78,6 +145,11 @@ void FrameProfiler::RecordSample(const FrameSample& sample) {
     m_lastSpike = s.frameMs > kSpikeFrameMs || s.simMs > kSpikePhaseMs ||
                   s.renderMs > kSpikePhaseMs || s.presentMs > kSpikePhaseMs;
 
+    // Close any still-open sections so they contribute to this frame.
+    for (size_t i = 0; i < m_sectionCount; ++i) {
+        if (m_sections[i].open) End(static_cast<uint32_t>(i));
+    }
+
     m_samples[m_index] = s;
     m_wait[m_index] = s.waitMs;
     m_input[m_index] = s.inputMs;
@@ -85,8 +157,17 @@ void FrameProfiler::RecordSample(const FrameSample& sample) {
     m_render[m_index] = s.renderMs;
     m_present[m_index] = s.presentMs;
     m_frame[m_index] = s.frameMs;
-    m_index = (m_index + 1) % kWindow;
-    if (m_count < kWindow) ++m_count;
+
+    // Commit dynamic sections for the same ring slot.
+    const size_t countAfter = (m_count < kWindow) ? (m_count + 1) : m_count;
+    const size_t nextIndex = (m_index + 1) % kWindow;
+    for (size_t i = 0; i < m_sectionCount; ++i) {
+        m_sections[i].samples[m_index] = m_sections[i].lastMs;
+        m_sections[i].stats = Compute(m_sections[i].samples, countAfter, nextIndex);
+    }
+
+    m_index = nextIndex;
+    m_count = countAfter;
     ++m_totalFrames;
     if (m_lastSpike) ++m_spikeCount;
 
@@ -111,7 +192,13 @@ void FrameProfiler::RecordSample(const FrameSample& sample) {
               << std::fixed << std::setprecision(3)
               << s.dtMs << ',' << s.waitMs << ',' << s.inputMs << ','
               << s.simMs << ',' << s.renderMs << ',' << s.presentMs << ','
-              << s.frameMs << ',' << (m_lastSpike ? 1 : 0) << '\n';
+              << s.frameMs << ',' << (m_lastSpike ? 1 : 0);
+        for (size_t i = 0; i < m_sectionCount; ++i) {
+            if (m_sections[i].used && m_sections[i].name) {
+                m_log << ',' << m_sections[i].lastMs;
+            }
+        }
+        m_log << '\n';
         if (m_lastSpike) {
             m_log << "# SPIKE frame=" << m_totalFrames
                   << " total=" << std::fixed << std::setprecision(3) << s.frameMs
@@ -138,7 +225,15 @@ void FrameProfiler::WriteSummary() {
           << " sim(avg/max)=" << m_stats.sim.avgMs << '/' << m_stats.sim.maxMs
           << " render(avg/max)=" << m_stats.render.avgMs << '/' << m_stats.render.maxMs
           << " present(avg/max)=" << m_stats.present.avgMs << '/' << m_stats.present.maxMs
-          << " ms\n";
+          << " ms";
+    for (size_t i = 0; i < m_sectionCount; ++i) {
+        if (m_sections[i].used && m_sections[i].name) {
+            m_log << " " << m_sections[i].name
+                  << "(avg/max)=" << m_sections[i].stats.avgMs
+                  << '/' << m_sections[i].stats.maxMs;
+        }
+    }
+    m_log << "\n";
 }
 
 void FrameProfiler::Flush() {

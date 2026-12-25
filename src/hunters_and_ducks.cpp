@@ -60,6 +60,15 @@ void HuntersAndDucks::Initialize(Engine& engine) {
     m_popups.reserve(rul::kMaxPopups);
     m_instWorlds.reserve((size_t)rul::kMaxParticles);
     m_instTints.reserve((size_t)rul::kMaxParticles);
+
+    // Register profiler sections (stable ids, no per-frame allocation).
+    m_profUpdate = m_profiler.Register("update");
+    m_profRender = m_profiler.Register("render");
+    m_profScene3D = m_profiler.Register("scene3d");
+    m_profUI = m_profiler.Register("ui");
+    m_profSimDucks = m_profiler.Register("sim.ducks");
+    m_profSimFx = m_profiler.Register("sim.fx");
+
     BuildSceneMeshes(engine.GetRenderer());
     SaveConfig();
 }
@@ -71,6 +80,7 @@ void HuntersAndDucks::OnResize(int width, int height) {
 
 void HuntersAndDucks::Update(float dt, Input& input) {
     if (dt > tmg::kMaxDeltaSeconds) dt = tmg::kMaxDeltaSeconds;
+    m_profiler.Begin(m_profUpdate);
     SyncInputContext(input);
 
     if (input.WasPressed(0x72)) { // F3 toggles profiler overlay
@@ -222,4 +232,5 @@ void HuntersAndDucks::Update(float dt, Input& input) {
         StopVibration(input);
         SaveConfig();
     }
+    m_profiler.End(m_profUpdate);
 }

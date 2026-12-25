@@ -264,9 +264,17 @@ private:
     float m_playHintTimer = 0.0f;
     float m_sceneTime = 0.0f;
     game::FrameProfiler m_profiler;
+    uint32_t m_profUpdate = game::FrameProfiler::kInvalidSection;
+    uint32_t m_profRender = game::FrameProfiler::kInvalidSection;
+    uint32_t m_profScene3D = game::FrameProfiler::kInvalidSection;
+    uint32_t m_profUI = game::FrameProfiler::kInvalidSection;
+    uint32_t m_profSimDucks = game::FrameProfiler::kInvalidSection;
+    uint32_t m_profSimFx = game::FrameProfiler::kInvalidSection;
     bool m_showProfiler = true;
     int m_profilerOverlayCounter = 0;
     char m_profilerLine1[160] = {};
     char m_profilerLine2[160] = {};
     char m_profilerLine3[160] = {};
+    char m_profilerLine4[192] = {};
+    char m_profilerLine5[192] = {};
 };
