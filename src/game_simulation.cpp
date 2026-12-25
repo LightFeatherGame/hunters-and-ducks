@@ -464,33 +464,34 @@ void HuntersAndDucks::UpdateDucks(float dt) {
 }
 
 void HuntersAndDucks::UpdateParticles(float dt) {
-    for (auto& p : m_particles) {
+    // Single-pass update + compaction (swap-pop) to avoid a second scan.
+    for (size_t i = 0; i < m_particles.size();) {
+        Particle& p = m_particles[i];
         p.life -= dt;
+        if (p.life <= 0.0f) {
+            p = m_particles.back();
+            m_particles.pop_back();
+            continue;
+        }
         p.vel.y += p.gravity * dt;
         const float damp = 1.0f - Clamp(p.drag * dt, 0.0f, 1.0f);
         p.vel = p.vel * damp;
         p.pos += p.vel * dt;
         p.rotation += p.rotationSpeed * dt;
-    }
-    for (size_t i = 0; i < m_particles.size();) {
-        if (m_particles[i].life <= 0.0f) {
-            m_particles[i] = m_particles.back();
-            m_particles.pop_back();
-        } else {
-            ++i;
-        }
+        ++i;
     }
 }
 
 void HuntersAndDucks::UpdatePopups(float dt) {
-    for (auto& p : m_popups) p.life -= dt;
     for (size_t i = 0; i < m_popups.size();) {
-        if (m_popups[i].life <= 0.0f) {
-            m_popups[i] = m_popups.back();
+        ScorePopup& p = m_popups[i];
+        p.life -= dt;
+        if (p.life <= 0.0f) {
+            p = m_popups.back();
             m_popups.pop_back();
-        } else {
-            ++i;
+            continue;
         }
+        ++i;
     }
     if (m_popups.empty()) m_popupCursor = 0;
 }

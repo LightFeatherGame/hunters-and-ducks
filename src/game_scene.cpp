@@ -810,8 +810,20 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
                                                    -w::kShadowExtentZ, w::kShadowExtentZ,
                                                    w::kShadowNear, w::kShadowFar);
     const Mat4 lightVP = lightProj * lightView;
-    auto duckWorld = [&](const Duck& d, Mat4& outBody, Mat4& outRight, Mat4& outLeft) {
-        const int type = (d.type >= 0 && d.type < game::kDuckTypeCount) ? d.type : 0;
+
+    // Cache duck transforms once per frame (used by shadow pass and main pass).
+    struct DuckDraw {
+        int type = 0;
+        Mat4 body;
+        Mat4 wingRight;
+        Mat4 wingLeft;
+    };
+    DuckDraw duckDraws[game::Rules::kMaxDucks];
+    int duckDrawCount = 0;
+    for (const auto& d : m_ducks) {
+        if (!d.active) continue;
+        DuckDraw& dd = duckDraws[duckDrawCount++];
+        dd.type = (d.type >= 0 && d.type < game::kDuckTypeCount) ? d.type : 0;
         const Mat4 scaleM = Scaling(d.scale, d.scale, d.scale);
         if (!d.hit) {
             Vec3 baseDir = d.end - d.spawn;
@@ -819,30 +831,29 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
             Vec3 fwd = baseLen > 0.001f ? baseDir * (1.0f / baseLen) : Vec3{ 0.0f, 0.0f, -1.0f };
             fwd.y += std::cos(d.t * kPi) * d.arc * kPi / (std::max)(baseLen, 1.0f);
             fwd = Normalize(fwd);
-            outBody = Translation(d.pos) * BasisFromForward(fwd, Vec3{ 0.0f, 1.0f, 0.0f }) * RotationZ(d.bank) * scaleM;
+            dd.body = Translation(d.pos) * BasisFromForward(fwd, Vec3{ 0.0f, 1.0f, 0.0f }) * RotationZ(d.bank) * scaleM;
         } else {
-            outBody = Translation(d.pos) * RotationY(d.bankPhase + d.phase) * RotationX(d.spinAngle) * RotationZ(d.spinAngle * 0.6f) * scaleM;
+            dd.body = Translation(d.pos) * RotationY(d.bankPhase + d.phase) * RotationX(d.spinAngle) * RotationZ(d.spinAngle * 0.6f) * scaleM;
         }
         const float hingeX = game::Rules::kDuckWingHingeX;
         const float hingeY = game::Rules::kDuckWingHingeY;
         const float hingeZ = game::Rules::kDuckWingHingeZ;
-        outRight = Translation(Vec3{ hingeX, hingeY, hingeZ }) * RotationZ(d.wingAngle);
-        outLeft = Translation(Vec3{ -hingeX, hingeY, hingeZ }) * RotationZ(-d.wingAngle) * Scaling(-1.0f, 1.0f, 1.0f);
-        return type;
-    };
+        dd.wingRight = Translation(Vec3{ hingeX, hingeY, hingeZ }) * RotationZ(d.wingAngle);
+        dd.wingLeft = Translation(Vec3{ -hingeX, hingeY, hingeZ }) * RotationZ(-d.wingAngle) * Scaling(-1.0f, 1.0f, 1.0f);
+    }
+
+    const Mat4 gunWorld = firstPerson ? GunWorldMatrix() : Mat4{};
     if (renderer.BeginShadowPass(lightVP, w::kShadowMapSize)) {
         renderer.DrawMesh(m_terrainMesh, Mat4{});
         renderer.DrawMesh(m_dockMesh, Mat4{});
         renderer.DrawMesh(m_plantsMesh, Mat4{});
-        for (const auto& d : m_ducks) {
-            if (!d.active) continue;
-            Mat4 bodyWorld, wingRight, wingLeft;
-            const int type = duckWorld(d, bodyWorld, wingRight, wingLeft);
-            renderer.DrawMesh(m_duckBodyMesh[type], bodyWorld);
-            renderer.DrawMesh(m_duckWingMesh[type], bodyWorld * wingRight);
-            renderer.DrawMesh(m_duckWingMesh[type], bodyWorld * wingLeft);
+        for (int i = 0; i < duckDrawCount; ++i) {
+            const DuckDraw& dd = duckDraws[i];
+            renderer.DrawMesh(m_duckBodyMesh[dd.type], dd.body);
+            renderer.DrawMesh(m_duckWingMesh[dd.type], dd.body * dd.wingRight);
+            renderer.DrawMesh(m_duckWingMesh[dd.type], dd.body * dd.wingLeft);
         }
-        if (firstPerson) renderer.DrawMesh(m_gunMesh, GunWorldMatrix());
+        if (firstPerson) renderer.DrawMesh(m_gunMesh, gunWorld);
         renderer.EndShadowPass();
         params.shadowsEnabled = true;
         params.lightViewProj = lightVP;
@@ -876,13 +887,11 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
     }
 
     // Animated ducks.
-    for (const auto& d : m_ducks) {
-        if (!d.active) continue;
-        Mat4 bodyWorld, wingRight, wingLeft;
-        const int type = duckWorld(d, bodyWorld, wingRight, wingLeft);
-        renderer.DrawMesh(m_duckBodyMesh[type], bodyWorld);
-        renderer.DrawMesh(m_duckWingMesh[type], bodyWorld * wingRight);
-        renderer.DrawMesh(m_duckWingMesh[type], bodyWorld * wingLeft);
+    for (int i = 0; i < duckDrawCount; ++i) {
+        const DuckDraw& dd = duckDraws[i];
+        renderer.DrawMesh(m_duckBodyMesh[dd.type], dd.body);
+        renderer.DrawMesh(m_duckWingMesh[dd.type], dd.body * dd.wingRight);
+        renderer.DrawMesh(m_duckWingMesh[dd.type], dd.body * dd.wingLeft);
     }
 
     // Feathers, smoke, sparkles and water droplets (camera-facing).
@@ -916,7 +925,7 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
 
     // First-person shotgun only while a hunt is on screen.
     if (firstPerson) {
-        renderer.DrawMesh(m_gunMesh, GunWorldMatrix(), Color{ 1,1,1,1 },
+        renderer.DrawMesh(m_gunMesh, gunWorld, Color{ 1,1,1,1 },
                           lightfeather::MaterialParams{ 0.35f, 48.0f, 0.0f, 0.0f });
     }
 
