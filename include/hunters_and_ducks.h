@@ -301,7 +301,7 @@ private:
     int m_profilerOverlayCounter = 0;
     char m_profilerLine1[160] = {};
     char m_profilerLine2[160] = {};
-    char m_profilerLine3[160] = {};
+    char m_profilerLine3[192] = {};
     char m_profilerLine4[192] = {};
     char m_profilerLine5[192] = {};
 };

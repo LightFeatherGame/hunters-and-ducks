@@ -4,6 +4,13 @@ All notable changes to **Hunters and Ducks** are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-25
+
+### Changed
+- Updated LightFeather Engine to 1.11.0 and renderer to 1.10.0.
+- 2D UI batches now reuse pre-sized vertex storage, grow once for large text runs and expose capacity/split counters in the F3 profiler.
+- Renderer resize restores its 2D pipeline immediately and shutdown clears reusable batch state.
+
 ## [1.5.0] - 2026-12-25
 
 ### Changed

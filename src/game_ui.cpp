@@ -432,8 +432,9 @@ void HuntersAndDucks::RenderProfiler(Renderer& renderer) {
             l.waitMs, l.inputMs, l.simMs, l.renderMs, l.presentMs);
         const auto& rs = renderer.Stats();
         std::snprintf(m_profilerLine3, sizeof(m_profilerLine3),
-            "DRAWS dc=%u mesh=%u shadow=%u tris=%u  QUALITY=%d  TEX=%d  MODELS=%d",
+            "DRAWS dc=%u mesh=%u shadow=%u tris=%u grow=%u split=%u  QUALITY=%d  TEX=%d  MODELS=%d",
             rs.drawCalls, rs.meshDraws, rs.shadowDraws, rs.triangles,
+            rs.capacityGrowths, rs.batchOverflows,
             (int)m_effectsQuality, m_artTexturesLoaded, m_modelsLoaded);
         m_profilerLine4[0] = '\0';
         char* out = m_profilerLine4;

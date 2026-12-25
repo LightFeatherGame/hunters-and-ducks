@@ -13,6 +13,7 @@
 - Built-in frame profiler (`F3`) and optional low-latency present path.
 - Engine-owned job system (`Engine::Jobs()`) with a lazily created worker pool, work stealing, `ParallelFor`, completion handles and safe nested waits.
 - Per-frame `LinearArena` (`Engine::FrameArena()`) with on-demand virtual-memory commits, aligned allocation, rollback markers and zero-allocation reuse.
+- Reusable DirectX 11 2D vertex batching with one-call growth for large text batches, live grow/split counters in the profiler and pixel-verified resize/device lifecycle tests.
 
 ## Controls
 Default bindings (can be changed in **Controls**):
