@@ -4,6 +4,11 @@ All notable changes to **Hunters and Ducks** are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-25
+
+### Changed
+- Updated lightfeather-engine to 1.5.0 (fully lazy 3D init in the renderer, enabling 2D-only and 3D games independently).
+
 ## [1.4.0] - 2026-12-25
 
 ### Added
