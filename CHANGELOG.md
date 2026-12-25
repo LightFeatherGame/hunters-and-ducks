@@ -4,6 +4,11 @@ All notable changes to **Hunters and Ducks** are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-25
+
+### Added
+- Directional sun shadow mapping (depth shadow map + PCF filtering) via lightfeather-renderer shadow pass; ducks, dock, plants and terrain cast shadows.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added
