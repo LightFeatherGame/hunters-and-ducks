@@ -93,7 +93,7 @@ void HuntersAndDucks::Update(float dt, Input& input) {
             s.waitMs = ls.waitMs;
             s.inputMs = ls.inputPumpMs;
             s.simMs = ls.simulationMs;
-            s.renderMs = ls.renderMs;
+            s.renderMs = ls.renderSubmitMs;
             s.presentMs = ls.presentMs;
             s.frameMs = ls.frameMs;
             m_profiler.RecordSample(s);
