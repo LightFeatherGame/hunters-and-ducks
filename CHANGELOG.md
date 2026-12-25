@@ -4,6 +4,12 @@ All notable changes to **Hunters and Ducks** are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-25
+
+### Added
+- Material shading in renderer (specular/shininess/emissive) used for water, dock and shotgun.
+- HUD renderer stats (draw calls / triangles / shadow draws).
+
 ## [1.1.0] - 2026-12-25
 
 ### Added

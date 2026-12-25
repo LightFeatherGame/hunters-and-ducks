@@ -192,6 +192,13 @@ void HuntersAndDucks::RenderHUD(Renderer& renderer) {
     DrawTextAt(renderer, bestBuf, bestX, lay::kHudTopY + 13.0f,
                (int)lay::kHudLabelHeight, col::kHudDim);
 
+    // Renderer stats (engine debug info)
+    const auto& rs = renderer.Stats();
+    char rsBuf[96];
+    std::snprintf(rsBuf, sizeof(rsBuf), "DRAWS %u  TRIS %u  SHADOW %u",
+                  rs.drawCalls, rs.triangles, rs.shadowDraws);
+    DrawTextAt(renderer, rsBuf, bestX, lay::kHudTopY + 30.0f, 13, col::kHudDim);
+
     // Shell icons (right edge)
     const float shellBaseX = (float)m_width - lay::kShellRightPad;
     const float shellY = lay::kHudTopY + 6.0f;

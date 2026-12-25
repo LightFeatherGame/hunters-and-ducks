@@ -852,8 +852,10 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
 
     // Static landscape.
     renderer.DrawMesh(m_terrainMesh, Mat4{});
-    renderer.DrawMesh(m_waterMesh, Mat4{}, Color{ 1.0f, 1.0f, 1.0f, 0.90f });
-    renderer.DrawMesh(m_dockMesh, Mat4{});
+    renderer.DrawMesh(m_waterMesh, Mat4{}, Color{ 1.0f, 1.0f, 1.0f, 0.90f },
+                      lightfeather::MaterialParams{ 0.85f, 96.0f, 0.0f, 0.0f });
+    renderer.DrawMesh(m_dockMesh, Mat4{}, Color{ 1,1,1,1 },
+                      lightfeather::MaterialParams{ 0.06f, 18.0f, 0.0f, 0.0f });
     renderer.DrawMesh(m_plantsMesh, Mat4{});
     renderer.DrawMesh(m_cloudsMesh,
                       Translation(Vec3{ std::sin(m_sceneTime * 0.02f) * 2.5f, 0.0f, 0.0f }));
@@ -913,7 +915,8 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
 
     // First-person shotgun only while a hunt is on screen.
     if (firstPerson) {
-        renderer.DrawMesh(m_gunMesh, GunWorldMatrix());
+        renderer.DrawMesh(m_gunMesh, GunWorldMatrix(), Color{ 1,1,1,1 },
+                          lightfeather::MaterialParams{ 0.35f, 48.0f, 0.0f, 0.0f });
     }
 
     renderer.End3D();
