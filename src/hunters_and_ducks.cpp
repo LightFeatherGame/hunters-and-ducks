@@ -53,6 +53,11 @@ void HuntersAndDucks::Initialize(Engine& engine) {
     m_intermissionActive = false;
     m_score = 0;
     m_ducks.clear();
+    m_ducks.reserve(rul::kMaxDucks);
+    m_particles.clear();
+    m_particles.reserve(rul::kMaxParticles);
+    m_popups.clear();
+    m_popups.reserve(rul::kMaxPopups);
     m_particles.clear();
     m_popups.clear();
     m_ducks.reserve(rul::kMaxDucks);
