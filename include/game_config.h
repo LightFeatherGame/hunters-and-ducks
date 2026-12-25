@@ -38,6 +38,13 @@ enum class PostFx {
     Cinematic = 4
 };
 
+// Performance-oriented effects budget (shadow resolution + particle budget).
+enum class EffectsQuality {
+    Performance = 0,
+    Balanced = 1,
+    High = 2
+};
+
 enum class GameAction : lightfeather::Input::ActionId {
     MoveLeft = 1,
     MoveRight,
@@ -52,7 +59,7 @@ enum class GameAction : lightfeather::Input::ActionId {
 namespace game {
 
 // Release version of Hunters and Ducks (SemVer).
-constexpr const char* kGameVersion = "1.4.0";
+constexpr const char* kGameVersion = "1.6.0";
 
 constexpr auto Aid(GameAction action) -> lightfeather::Input::ActionId {
     return (lightfeather::Input::ActionId)action;
@@ -88,6 +95,7 @@ namespace ConfigKey {
     constexpr const char* kMetaEngine         = "meta.engine";
     constexpr const char* kMetaVersion        = "meta.configVersion";
     constexpr const char* kPostFx             = "settings.postFx";
+    constexpr const char* kEffectsQuality     = "settings.effectsQuality";
 }
 
 // Maps the persisted post-FX level to the renderer preset (single source of truth).
@@ -125,6 +133,7 @@ struct SettingsDefaults {
     bool showHud                  = true;
     bool relativeMouse            = true; // pointer lock for first-person aiming
     PostFx postFx                 = PostFx::High;
+    EffectsQuality effectsQuality = EffectsQuality::High;
     int vibrationLevel            = 2;    // see kVibrationLevels
 };
 constexpr SettingsDefaults kDefaultSettings{};
@@ -170,7 +179,8 @@ inline const DifficultyPreset& Preset(Difficulty difficulty) {
 constexpr const char* kDifficultyLabels[] = { "EASY", "NORMAL", "HARD" };
 constexpr const char* kMouseModeLabels[]  = { "LOCKED", "CURSOR" };
 constexpr const char* kVibrationLabels[]  = { "OFF", "LOW", "MED", "HIGH" };
-constexpr const char* kSettingsTabs[]     = { "VIDEO", "INPUT", "PAD" };
+constexpr const char* kSettingsTabs[]     = { "DISPLAY", "INPUT", "GAMEPAD" };
+constexpr const char* kEffectsQualityLabels[] = { "PERFORMANCE", "BALANCED", "HIGH" };
 
 // --- Duck species (table-driven) ------------------------------
 struct DuckType {
@@ -193,22 +203,22 @@ constexpr int kDuckTypeTeal = 1;
 constexpr int kDuckTypeGolden = 2;
 constexpr DuckType kDuckTypes[] = {
     { "MALLARD", 100,
-      { 0.50f, 0.36f, 0.23f, 1.0f }, { 0.72f, 0.61f, 0.46f, 1.0f },
-      { 0.07f, 0.45f, 0.22f, 1.0f }, { 0.95f, 0.74f, 0.20f, 1.0f },
-      { 0.44f, 0.32f, 0.21f, 1.0f }, { 0.16f, 0.34f, 0.80f, 1.0f },
-      { 0.20f, 0.16f, 0.12f, 1.0f }, { 0.80f, 0.72f, 0.58f, 1.0f },
+      { 0.43f, 0.30f, 0.18f, 1.0f }, { 0.66f, 0.48f, 0.31f, 1.0f },
+      { 0.03f, 0.35f, 0.17f, 1.0f }, { 0.95f, 0.68f, 0.14f, 1.0f },
+      { 0.34f, 0.25f, 0.17f, 1.0f }, { 0.10f, 0.30f, 0.78f, 1.0f },
+      { 0.12f, 0.10f, 0.085f, 1.0f }, { 0.94f, 0.91f, 0.82f, 1.0f },
       1.45f, 7.3f, 11.5f },
     { "TEAL", 150,
-      { 0.40f, 0.45f, 0.48f, 1.0f }, { 0.56f, 0.42f, 0.32f, 1.0f },
-      { 0.48f, 0.20f, 0.14f, 1.0f }, { 0.16f, 0.18f, 0.20f, 1.0f },
-      { 0.36f, 0.40f, 0.44f, 1.0f }, { 0.18f, 0.68f, 0.70f, 1.0f },
-      { 0.17f, 0.17f, 0.19f, 1.0f }, { 0.66f, 0.78f, 0.82f, 1.0f },
+      { 0.30f, 0.39f, 0.42f, 1.0f }, { 0.55f, 0.32f, 0.22f, 1.0f },
+      { 0.48f, 0.13f, 0.10f, 1.0f }, { 0.08f, 0.10f, 0.11f, 1.0f },
+      { 0.28f, 0.36f, 0.41f, 1.0f }, { 0.06f, 0.58f, 0.58f, 1.0f },
+      { 0.10f, 0.12f, 0.14f, 1.0f }, { 0.86f, 0.82f, 0.73f, 1.0f },
       1.30f, 9.2f, 13.5f },
     { "GOLDEN", 300,
-      { 0.93f, 0.72f, 0.20f, 1.0f }, { 0.99f, 0.85f, 0.42f, 1.0f },
-      { 0.99f, 0.88f, 0.38f, 1.0f }, { 0.98f, 0.50f, 0.14f, 1.0f },
-      { 0.88f, 0.60f, 0.14f, 1.0f }, { 1.00f, 0.96f, 0.72f, 1.0f },
-      { 0.65f, 0.42f, 0.08f, 1.0f }, { 1.00f, 0.95f, 0.72f, 1.0f },
+      { 0.86f, 0.56f, 0.11f, 1.0f }, { 0.98f, 0.78f, 0.28f, 1.0f },
+      { 0.99f, 0.80f, 0.25f, 1.0f }, { 0.96f, 0.36f, 0.07f, 1.0f },
+      { 0.72f, 0.39f, 0.06f, 1.0f }, { 1.00f, 0.93f, 0.55f, 1.0f },
+      { 0.49f, 0.28f, 0.04f, 1.0f }, { 1.00f, 0.94f, 0.68f, 1.0f },
       1.32f, 8.8f, 12.5f }
 };
 constexpr int kDuckTypeCount = (int)(sizeof(kDuckTypes) / sizeof(kDuckTypes[0]));
@@ -373,10 +383,10 @@ namespace World {
     constexpr float kDockNearZ                = 22.5f;
     constexpr float kDockFarZ                 = 5.2f;
 
-    inline const lightfeather::Vec3 kLightDir{ 0.45f, 0.80f, 0.35f };
-    constexpr float kFogStart                 = 46.0f;
-    constexpr float kFogEnd                   = 155.0f;
-    constexpr float kFogAmount                = 0.88f;
+    inline const lightfeather::Vec3 kLightDir{ 0.56f, 0.56f, -0.24f };
+    constexpr float kFogStart                 = 42.0f;
+    constexpr float kFogEnd                   = 150.0f;
+    constexpr float kFogAmount                = 0.72f;
 
     // Directional shadow map (single cascade) covering the hunting area.
     constexpr int   kShadowMapSize            = 2048;
@@ -395,107 +405,98 @@ namespace World {
 
 // --- Palette --------------------------------------------------
 namespace Colors {
-    // Sky / lighting
-    constexpr lightfeather::Color kSky            { 0.46f, 0.68f, 0.90f, 1.00f };
-    constexpr lightfeather::Color kFog            { 0.66f, 0.79f, 0.92f, 1.00f };
-    constexpr lightfeather::Color kSunLight       { 1.00f, 0.94f, 0.82f, 1.00f };
-    constexpr lightfeather::Color kAmbient        { 0.40f, 0.46f, 0.56f, 1.00f };
-
-    // Landscape
-    constexpr lightfeather::Color kGrass          { 0.29f, 0.50f, 0.23f, 1.00f };
-    constexpr lightfeather::Color kGrassDark      { 0.20f, 0.38f, 0.18f, 1.00f };
-    constexpr lightfeather::Color kGrassLight     { 0.37f, 0.58f, 0.28f, 1.00f };
-    constexpr lightfeather::Color kSand           { 0.58f, 0.52f, 0.36f, 1.00f };
-    constexpr lightfeather::Color kWater          { 0.14f, 0.40f, 0.58f, 1.00f };
-    constexpr lightfeather::Color kWaterDeep      { 0.10f, 0.31f, 0.48f, 1.00f };
-    constexpr lightfeather::Color kWaterLight     { 0.22f, 0.53f, 0.70f, 1.00f };
-    constexpr lightfeather::Color kWaterShimmer   { 0.74f, 0.89f, 0.95f, 1.00f };
-    constexpr lightfeather::Color kLily           { 0.20f, 0.48f, 0.28f, 1.00f };
-    constexpr lightfeather::Color kLilyFlower     { 0.95f, 0.70f, 0.78f, 1.00f };
-    constexpr lightfeather::Color kTrunk          { 0.34f, 0.25f, 0.17f, 1.00f };
-    constexpr lightfeather::Color kPineA          { 0.13f, 0.36f, 0.22f, 1.00f };
-    constexpr lightfeather::Color kPineB          { 0.18f, 0.44f, 0.26f, 1.00f };
-    constexpr lightfeather::Color kLeafA          { 0.22f, 0.47f, 0.20f, 1.00f };
-    constexpr lightfeather::Color kLeafB          { 0.31f, 0.58f, 0.24f, 1.00f };
-    constexpr lightfeather::Color kBush           { 0.18f, 0.39f, 0.19f, 1.00f };
-    constexpr lightfeather::Color kRock           { 0.46f, 0.46f, 0.44f, 1.00f };
-    constexpr lightfeather::Color kReed           { 0.32f, 0.48f, 0.22f, 1.00f };
-    constexpr lightfeather::Color kReedTip        { 0.34f, 0.22f, 0.13f, 1.00f };
-    constexpr lightfeather::Color kHillA          { 0.30f, 0.48f, 0.32f, 1.00f };
-    constexpr lightfeather::Color kHillB          { 0.34f, 0.50f, 0.38f, 1.00f };
-    constexpr lightfeather::Color kHillFar        { 0.42f, 0.56f, 0.52f, 1.00f };
-    constexpr lightfeather::Color kCloud          { 0.97f, 0.98f, 0.99f, 1.00f };
-
-    // Dock / hunter gear
-    constexpr lightfeather::Color kDockWood       { 0.48f, 0.34f, 0.21f, 1.00f };
-    constexpr lightfeather::Color kDockWoodDark   { 0.36f, 0.25f, 0.15f, 1.00f };
-    constexpr lightfeather::Color kDockPost       { 0.31f, 0.22f, 0.14f, 1.00f };
-    constexpr lightfeather::Color kGunMetal       { 0.24f, 0.26f, 0.30f, 1.00f };
-    constexpr lightfeather::Color kGunMetalDark   { 0.13f, 0.14f, 0.17f, 1.00f };
-    constexpr lightfeather::Color kGunWood        { 0.45f, 0.28f, 0.15f, 1.00f };
-    constexpr lightfeather::Color kGunWoodDark    { 0.34f, 0.20f, 0.10f, 1.00f };
-    constexpr lightfeather::Color kGunGold        { 0.95f, 0.78f, 0.30f, 1.00f };
-
-    // Particles
-    constexpr lightfeather::Color kFlashCore      { 1.00f, 0.98f, 0.80f, 1.00f };
-    constexpr lightfeather::Color kFlashWarm      { 1.00f, 0.72f, 0.22f, 1.00f };
-    constexpr lightfeather::Color kSmoke          { 0.82f, 0.83f, 0.84f, 1.00f };
-    constexpr lightfeather::Color kFeatherWhite   { 0.96f, 0.95f, 0.92f, 1.00f };
-    constexpr lightfeather::Color kSplashBlue     { 0.60f, 0.82f, 0.95f, 1.00f };
-    constexpr lightfeather::Color kDust           { 0.62f, 0.55f, 0.40f, 1.00f };
+    // Golden-hour sky and light
+    constexpr lightfeather::Color kSky            { 0.19f, 0.38f, 0.57f, 1.00f };
+    constexpr lightfeather::Color kFog            { 0.73f, 0.63f, 0.55f, 1.00f };
+    constexpr lightfeather::Color kSunLight       { 1.00f, 0.84f, 0.63f, 1.00f };
+    constexpr lightfeather::Color kAmbient        { 0.33f, 0.40f, 0.51f, 1.00f };
+    constexpr lightfeather::Color kGrass          { 0.22f, 0.39f, 0.19f, 1.00f };
+    constexpr lightfeather::Color kGrassDark      { 0.12f, 0.27f, 0.14f, 1.00f };
+    constexpr lightfeather::Color kGrassLight     { 0.40f, 0.49f, 0.23f, 1.00f };
+    constexpr lightfeather::Color kSand           { 0.64f, 0.51f, 0.34f, 1.00f };
+    constexpr lightfeather::Color kWater          { 0.055f, 0.28f, 0.35f, 1.00f };
+    constexpr lightfeather::Color kWaterDeep      { 0.025f, 0.15f, 0.23f, 1.00f };
+    constexpr lightfeather::Color kWaterLight     { 0.15f, 0.43f, 0.46f, 1.00f };
+    constexpr lightfeather::Color kWaterShimmer   { 0.98f, 0.78f, 0.47f, 1.00f };
+    constexpr lightfeather::Color kLily           { 0.19f, 0.44f, 0.27f, 1.00f };
+    constexpr lightfeather::Color kLilyFlower     { 0.98f, 0.76f, 0.76f, 1.00f };
+    constexpr lightfeather::Color kTrunk          { 0.31f, 0.22f, 0.15f, 1.00f };
+    constexpr lightfeather::Color kPineA          { 0.075f, 0.24f, 0.17f, 1.00f };
+    constexpr lightfeather::Color kPineB          { 0.12f, 0.34f, 0.20f, 1.00f };
+    constexpr lightfeather::Color kLeafA          { 0.17f, 0.36f, 0.16f, 1.00f };
+    constexpr lightfeather::Color kLeafB          { 0.36f, 0.48f, 0.20f, 1.00f };
+    constexpr lightfeather::Color kBush           { 0.12f, 0.30f, 0.16f, 1.00f };
+    constexpr lightfeather::Color kRock           { 0.39f, 0.38f, 0.35f, 1.00f };
+    constexpr lightfeather::Color kReed           { 0.34f, 0.42f, 0.19f, 1.00f };
+    constexpr lightfeather::Color kReedTip        { 0.40f, 0.23f, 0.12f, 1.00f };
+    constexpr lightfeather::Color kHillA          { 0.20f, 0.34f, 0.29f, 1.00f };
+    constexpr lightfeather::Color kHillB          { 0.28f, 0.38f, 0.32f, 1.00f };
+    constexpr lightfeather::Color kHillFar        { 0.43f, 0.47f, 0.48f, 1.00f };
+    constexpr lightfeather::Color kMountainNear   { 0.22f, 0.31f, 0.36f, 1.00f };
+    constexpr lightfeather::Color kMountainFar    { 0.39f, 0.43f, 0.49f, 1.00f };
+    constexpr lightfeather::Color kCloud          { 1.00f, 0.86f, 0.74f, 1.00f };
+    constexpr lightfeather::Color kSunDisc        { 1.00f, 0.82f, 0.48f, 1.00f };
+    constexpr lightfeather::Color kDockWood       { 0.46f, 0.29f, 0.16f, 1.00f };
+    constexpr lightfeather::Color kDockWoodDark   { 0.30f, 0.18f, 0.10f, 1.00f };
+    constexpr lightfeather::Color kDockPost       { 0.24f, 0.15f, 0.09f, 1.00f };
+    constexpr lightfeather::Color kGunMetal       { 0.18f, 0.22f, 0.25f, 1.00f };
+    constexpr lightfeather::Color kGunMetalDark   { 0.075f, 0.085f, 0.10f, 1.00f };
+    constexpr lightfeather::Color kGunWood        { 0.47f, 0.245f, 0.105f, 1.00f };
+    constexpr lightfeather::Color kGunWoodDark    { 0.32f, 0.15f, 0.065f, 1.00f };
+    constexpr lightfeather::Color kGunGold        { 0.98f, 0.74f, 0.27f, 1.00f };
+    constexpr lightfeather::Color kFlashCore      { 1.00f, 0.97f, 0.76f, 1.00f };
+    constexpr lightfeather::Color kFlashWarm      { 1.00f, 0.65f, 0.19f, 1.00f };
+    constexpr lightfeather::Color kSmoke          { 0.80f, 0.78f, 0.74f, 1.00f };
+    constexpr lightfeather::Color kFeatherWhite   { 0.98f, 0.94f, 0.84f, 1.00f };
+    constexpr lightfeather::Color kSplashBlue     { 0.56f, 0.82f, 0.85f, 1.00f };
+    constexpr lightfeather::Color kDust           { 0.62f, 0.53f, 0.37f, 1.00f };
     constexpr lightfeather::Color kWhite          { 1.00f, 1.00f, 1.00f, 1.00f };
-
-    // HUD / UI
-    constexpr lightfeather::Color kHudBar         { 0.03f, 0.06f, 0.10f, 0.74f };
-    constexpr lightfeather::Color kHudRule        { 0.95f, 0.78f, 0.38f, 0.85f };
-    constexpr lightfeather::Color kHudAccent      { 1.00f, 0.82f, 0.36f, 1.00f };
-    constexpr lightfeather::Color kHudText        { 0.95f, 0.97f, 0.98f, 1.00f };
-    constexpr lightfeather::Color kHudDim         { 0.66f, 0.75f, 0.82f, 1.00f };
-    constexpr lightfeather::Color kHudWarn        { 1.00f, 0.55f, 0.32f, 1.00f };
-    constexpr lightfeather::Color kShellBrass     { 0.95f, 0.76f, 0.30f, 1.00f };
-    constexpr lightfeather::Color kShellHull      { 0.78f, 0.22f, 0.16f, 1.00f };
-    constexpr lightfeather::Color kShellEmpty     { 0.28f, 0.32f, 0.36f, 0.80f };
-    constexpr lightfeather::Color kCrosshair      { 1.00f, 1.00f, 1.00f, 0.92f };
-    constexpr lightfeather::Color kCrosshairEdge  { 0.00f, 0.00f, 0.00f, 0.55f };
-    constexpr lightfeather::Color kHitMarker      { 1.00f, 0.45f, 0.30f, 1.00f };
-
-    constexpr lightfeather::Color kTitleGold      { 1.00f, 0.82f, 0.38f, 1.00f };
-    constexpr lightfeather::Color kTitleLight     { 0.96f, 0.98f, 1.00f, 1.00f };
-    constexpr lightfeather::Color kSubtitle       { 0.82f, 0.90f, 0.94f, 1.00f };
-    constexpr lightfeather::Color kDimText        { 0.62f, 0.72f, 0.80f, 1.00f };
-    constexpr lightfeather::Color kHintText       { 0.64f, 0.72f, 0.78f, 1.00f };
-    constexpr lightfeather::Color kHintTextDim    { 0.44f, 0.52f, 0.58f, 1.00f };
-    constexpr lightfeather::Color kSettingsHint   { 0.74f, 0.82f, 0.88f, 1.00f };
-    constexpr lightfeather::Color kStatsText      { 0.74f, 0.82f, 0.88f, 1.00f };
-    constexpr lightfeather::Color kOverlayDim     { 0.00f, 0.02f, 0.05f, 0.34f };
-    constexpr lightfeather::Color kPauseDim       { 0.00f, 0.02f, 0.05f, 0.55f };
-    constexpr lightfeather::Color kDefeatTitle    { 1.00f, 0.42f, 0.34f, 1.00f };
-    constexpr lightfeather::Color kDefeatScore    { 0.92f, 0.95f, 0.98f, 1.00f };
-    constexpr lightfeather::Color kDefeatBest     { 0.62f, 0.85f, 0.68f, 1.00f };
-    constexpr lightfeather::Color kVictoryTitle   { 0.55f, 1.00f, 0.62f, 1.00f };
-    constexpr lightfeather::Color kVictoryScore   { 0.94f, 0.96f, 0.90f, 1.00f };
-    constexpr lightfeather::Color kVictoryBest    { 0.72f, 0.95f, 0.75f, 1.00f };
-
-    constexpr lightfeather::Color kUiAccent       { 0.86f, 0.58f, 0.22f, 1.00f };
-    constexpr lightfeather::Color kUiFocus        { 1.00f, 0.86f, 0.42f, 1.00f };
-    constexpr lightfeather::Color kUiPanel        { 0.04f, 0.06f, 0.09f, 0.88f };
-    constexpr lightfeather::Color kUiPanelBorder  { 0.46f, 0.35f, 0.18f, 1.00f };
-    constexpr lightfeather::Color kUiText         { 0.95f, 0.97f, 0.98f, 1.00f };
-    constexpr lightfeather::Color kUiTextDim      { 0.62f, 0.70f, 0.78f, 1.00f };
-    constexpr lightfeather::Color kUiItemFill     { 0.07f, 0.09f, 0.13f, 0.86f };
-    constexpr lightfeather::Color kUiItemBorder   { 0.28f, 0.25f, 0.20f, 0.90f };
-    constexpr lightfeather::Color kUiGlow         { 0.86f, 0.58f, 0.22f, 0.25f };
-    constexpr lightfeather::Color kUiShadow       { 0.00f, 0.00f, 0.00f, 0.50f };
-
-    // Settings screen accents
-    constexpr lightfeather::Color kSettingsFrame      { 0.05f, 0.07f, 0.10f, 0.82f };
-    constexpr lightfeather::Color kSettingsFrameEdge  { 0.78f, 0.56f, 0.22f, 0.95f };
-    constexpr lightfeather::Color kSettingsFrameInner { 0.10f, 0.13f, 0.18f, 0.72f };
-    constexpr lightfeather::Color kSettingsAccent     { 1.00f, 0.78f, 0.32f, 1.00f };
-    constexpr lightfeather::Color kSettingsAccentDim  { 0.92f, 0.62f, 0.24f, 0.35f };
-    constexpr lightfeather::Color kSettingsCard       { 0.03f, 0.05f, 0.08f, 0.58f };
-    constexpr lightfeather::Color kSettingsCardEdge   { 0.36f, 0.42f, 0.48f, 0.45f };
-    constexpr lightfeather::Color kSettingsValue      { 0.98f, 0.94f, 0.82f, 1.00f };
+    constexpr lightfeather::Color kHudBar         { 0.025f, 0.055f, 0.060f, 0.86f };
+    constexpr lightfeather::Color kHudRule        { 0.95f, 0.69f, 0.31f, 0.88f };
+    constexpr lightfeather::Color kHudAccent      { 1.00f, 0.80f, 0.42f, 1.00f };
+    constexpr lightfeather::Color kHudText        { 0.97f, 0.93f, 0.84f, 1.00f };
+    constexpr lightfeather::Color kHudDim         { 0.66f, 0.73f, 0.68f, 1.00f };
+    constexpr lightfeather::Color kHudWarn        { 1.00f, 0.54f, 0.30f, 1.00f };
+    constexpr lightfeather::Color kShellBrass     { 0.98f, 0.72f, 0.27f, 1.00f };
+    constexpr lightfeather::Color kShellHull      { 0.76f, 0.16f, 0.11f, 1.00f };
+    constexpr lightfeather::Color kShellEmpty     { 0.22f, 0.28f, 0.28f, 0.78f };
+    constexpr lightfeather::Color kCrosshair      { 1.00f, 0.96f, 0.86f, 0.95f };
+    constexpr lightfeather::Color kCrosshairEdge  { 0.00f, 0.03f, 0.03f, 0.68f };
+    constexpr lightfeather::Color kHitMarker      { 1.00f, 0.55f, 0.25f, 1.00f };
+    constexpr lightfeather::Color kTitleGold      { 1.00f, 0.83f, 0.47f, 1.00f };
+    constexpr lightfeather::Color kTitleLight     { 0.98f, 0.94f, 0.84f, 1.00f };
+    constexpr lightfeather::Color kSubtitle       { 0.82f, 0.86f, 0.78f, 1.00f };
+    constexpr lightfeather::Color kDimText        { 0.57f, 0.64f, 0.60f, 1.00f };
+    constexpr lightfeather::Color kHintText       { 0.69f, 0.74f, 0.67f, 1.00f };
+    constexpr lightfeather::Color kHintTextDim    { 0.44f, 0.51f, 0.47f, 1.00f };
+    constexpr lightfeather::Color kSettingsHint   { 0.81f, 0.83f, 0.75f, 1.00f };
+    constexpr lightfeather::Color kStatsText      { 0.78f, 0.81f, 0.74f, 1.00f };
+    constexpr lightfeather::Color kOverlayDim     { 0.01f, 0.035f, 0.04f, 0.38f };
+    constexpr lightfeather::Color kPauseDim       { 0.01f, 0.025f, 0.03f, 0.66f };
+    constexpr lightfeather::Color kDefeatTitle    { 1.00f, 0.45f, 0.32f, 1.00f };
+    constexpr lightfeather::Color kDefeatScore    { 0.95f, 0.91f, 0.84f, 1.00f };
+    constexpr lightfeather::Color kDefeatBest     { 0.68f, 0.85f, 0.68f, 1.00f };
+    constexpr lightfeather::Color kVictoryTitle   { 0.74f, 0.96f, 0.62f, 1.00f };
+    constexpr lightfeather::Color kVictoryScore   { 0.96f, 0.92f, 0.82f, 1.00f };
+    constexpr lightfeather::Color kVictoryBest    { 0.78f, 0.94f, 0.68f, 1.00f };
+    constexpr lightfeather::Color kUiAccent       { 0.91f, 0.60f, 0.25f, 1.00f };
+    constexpr lightfeather::Color kUiFocus        { 1.00f, 0.81f, 0.43f, 1.00f };
+    constexpr lightfeather::Color kUiPanel        { 0.025f, 0.055f, 0.060f, 0.92f };
+    constexpr lightfeather::Color kUiPanelBorder  { 0.46f, 0.35f, 0.20f, 1.00f };
+    constexpr lightfeather::Color kUiText         { 0.97f, 0.93f, 0.84f, 1.00f };
+    constexpr lightfeather::Color kUiTextDim      { 0.63f, 0.69f, 0.63f, 1.00f };
+    constexpr lightfeather::Color kUiItemFill     { 0.035f, 0.075f, 0.070f, 0.90f };
+    constexpr lightfeather::Color kUiItemBorder   { 0.25f, 0.30f, 0.24f, 0.80f };
+    constexpr lightfeather::Color kUiGlow         { 0.98f, 0.62f, 0.27f, 0.18f };
+    constexpr lightfeather::Color kUiShadow       { 0.00f, 0.01f, 0.015f, 0.58f };
+    constexpr lightfeather::Color kSettingsFrame      { 0.026f, 0.052f, 0.056f, 0.91f };
+    constexpr lightfeather::Color kSettingsFrameEdge  { 0.77f, 0.55f, 0.27f, 0.88f };
+    constexpr lightfeather::Color kSettingsFrameInner { 0.070f, 0.105f, 0.100f, 0.72f };
+    constexpr lightfeather::Color kSettingsAccent     { 1.00f, 0.77f, 0.40f, 1.00f };
+    constexpr lightfeather::Color kSettingsAccentDim  { 0.94f, 0.64f, 0.28f, 0.38f };
+    constexpr lightfeather::Color kSettingsCard       { 0.020f, 0.043f, 0.046f, 0.78f };
+    constexpr lightfeather::Color kSettingsCardEdge   { 0.38f, 0.42f, 0.35f, 0.50f };
+    constexpr lightfeather::Color kSettingsValue      { 0.98f, 0.92f, 0.80f, 1.00f };
 }
 
 // --- Layout (design resolution 1280x720, anchored to the viewport) ---
@@ -596,21 +597,32 @@ namespace Layout {
     constexpr float kEndBestOffsetY          = -22.0f;
     constexpr float kEndButtonsSpacing       = 138.0f;
 
+    // Field-journal menu composition
+    constexpr float kMenuLeftX               = 72.0f;
+    constexpr float kMenuHeaderY             = 62.0f;
+    constexpr float kMenuTaglineY            = 258.0f;
+    constexpr float kMenuButtonsY            = 342.0f;
+    constexpr float kMenuButtonW             = 398.0f;
+    constexpr float kMenuButtonH             = 48.0f;
+    constexpr float kMenuCardW               = 342.0f;
+    constexpr float kMenuCardH               = 482.0f;
+    constexpr float kMenuCardRight           = 54.0f;
+
     // UI theme
-    constexpr float kUiItemHeight            = 32.0f;
-    constexpr float kUiSpacing               = 4.0f;
+    constexpr float kUiItemHeight            = 38.0f;
+    constexpr float kUiSpacing               = 6.0f;
 }
 
 // --- User-visible strings (English) ---------------------------
 namespace Text {
     constexpr const char* kGameTitle         = "HUNTERS AND DUCKS";
-    constexpr const char* kTagline           = "3D LAKESIDE SHOOTING";
+    constexpr const char* kTagline           = "A GOLDEN-HOUR WATERFOWL EXPEDITION";
     constexpr const char* kEngineCredit      = "LIGHTFEATHER ENGINE";
     constexpr const char* kDirectXCredit     = "DIRECTX 11  -  DIRECTWRITE TEXT";
-    constexpr const char* kPressEnter        = "PRESS ENTER";
+    constexpr const char* kPressEnter        = "PRESS ENTER TO BEGIN";
     constexpr const char* kMainMenu          = "MAIN MENU";
     constexpr const char* kSettings          = "SETTINGS";
-    constexpr const char* kSettingsSubtitle  = "TUNE YOUR HUNT";
+    constexpr const char* kSettingsSubtitle  = "TUNE YOUR EXPEDITION";
     constexpr const char* kCategoryLabel     = "CATEGORY";
     constexpr const char* kCurrentSetup     = "CURRENT SETUP";
     constexpr const char* kControls          = "CONTROLS";
@@ -641,7 +653,6 @@ namespace Text {
     // HUD
     constexpr const char* kScoreLabel        = "SCORE";
     constexpr const char* kBestLabel         = "BEST";
-    constexpr const char* kHudStatsFmt       = "DRAWS %u  TRIS %u  SHADOW %u";
     constexpr const char* kWaveLabel         = "WAVE";
     constexpr const char* kBagLabel          = "BAG";
     constexpr const char* kReloading         = "RELOADING";
@@ -650,7 +661,24 @@ namespace Text {
     constexpr const char* kQuotaPrefix       = "BAG ";
     constexpr const char* kQuotaMiddle       = " OF ";
     constexpr const char* kQuotaSuffix       = " TO PASS";
-    constexpr const char* kControlsPlayHint  = "MOUSE AIM   CLICK FIRE   ESC PAUSE";
+    constexpr const char* kControlsPlayHint  = "MOUSE AIM   LMB / SPACE FIRE   ESC PAUSE";
+
+    // Menu and field-journal copy
+    constexpr const char* kMenuEyebrow       = "SILVER LAKE  /  FIELD CLUB  /  EST. 1987";
+    constexpr const char* kMenuTitleTop      = "Hunters";
+    constexpr const char* kMenuTitleBottom   = "& Ducks";
+    constexpr const char* kMenuCardEyebrow   = "TODAY'S EXPEDITION";
+    constexpr const char* kMenuCardTitle     = "The lake is calling.";
+    constexpr const char* kMenuCardBody      = "Five waves. Three species. One clean shot.";
+    constexpr const char* kMenuBestLabel     = "CLUB RECORD";
+    constexpr const char* kMenuLevelLabel    = "DIFFICULTY";
+    constexpr const char* kMenuModeLabel     = "AIM MODE";
+    constexpr const char* kMenuAssetLabel    = "FIELD KIT";
+    constexpr const char* kMenuAssetsReady   = "ART + MODELS LOADED";
+    constexpr const char* kMenuAssetsFallback = "PROCEDURAL FALLBACK";
+    constexpr const char* kMenuLoadout      = "MALLARD  100   /   TEAL  150   /   GOLDEN  300";
+    constexpr const char* kSplashCornerLeft  = "NORTH SHORE  /  42.8 N";
+    constexpr const char* kSplashCornerRight = "OPENING DAY  /  18:42";
     constexpr const char* kWaveCounterFmt    = "%d / %d";
     constexpr const char* kBagCounterFmt     = "%d / %d";
     constexpr const char* kPopupScoreFmt     = "+%d";
@@ -668,6 +696,7 @@ namespace Text {
     constexpr const char* kInvertStickLabel  = "INVERT STICK Y";
     constexpr const char* kVibrationLabel    = "VIBRATION";
     constexpr const char* kPostFxLabel       = "POST FX";
+    constexpr const char* kQualityLabel      = "EFFECTS QUALITY";
     constexpr const char* kPostFxLabels[]    = { "OFF", "LOW", "MEDIUM", "HIGH", "CINEMATIC" };
     constexpr int kPostFxLabelCount          = 5;
 
@@ -680,7 +709,7 @@ namespace Text {
 
     // Settings tab descriptions (index matches kSettingsTabs).
     constexpr const char* kTabDescriptions[] = {
-        "HUD, POST FX, FRAME PACING AND DIFFICULTY",
+        "HUD, SHADOWS, PARTICLES, POST FX AND DIFFICULTY",
         "MOUSE AIM, INVERT AND POINTER LOCK",
         "GAMEPAD STICK AIM, DEAD ZONE AND RUMBLE"
     };
@@ -698,6 +727,7 @@ namespace Text {
     constexpr const char* kInvertStickHint   = "FLIP THE VERTICAL STICK DIRECTION";
     constexpr const char* kPostFxHint        = "BLOOM, FXAA, TONEMAP, VIGNETTE AND COLOR GRADING";
     constexpr const char* kVibrationHint     = "RUMBLE STRENGTH: TURN OFF IF YOUR PAD DISCONNECTS";
+    constexpr const char* kQualityHint       = "ADAPTS SHADOW RESOLUTION AND PARTICLE BUDGET";
     constexpr const char* kResetDefaultsHint = "RESTORE ALL SETTINGS TO THEIR DEFAULT VALUES";
     constexpr const char* kBackHint          = "RETURN TO THE MAIN MENU (OR PRESS ESC / B)";
 }

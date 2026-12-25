@@ -23,7 +23,7 @@ void HuntersAndDucks::Initialize(Engine& engine) {
     ApplyRelativeMouse(engine.GetInput());
     engine.SetLowLatency(m_lowLatency); // 1 queued frame + waitable pacing
     engine.SetVSync(m_vsync);
-    engine.SetPostProcessPreset(game::ToRendererPreset(m_postFx));
+    ApplyPostFxSettings();
     m_capturingRebind = false;
     m_width = engine.Width();
     m_height = engine.Height();
@@ -36,6 +36,7 @@ void HuntersAndDucks::Initialize(Engine& engine) {
     m_pitch = game::World::kBasePitch;
     m_recoil = 0.0f;
     m_gunRecoil = 0.0f;
+    m_pumpTimer = 0.0f;
     m_shells = rul::kMaxShells;
     m_fireCooldown = 0.0f;
     m_reloadTimer = 0.0f;
@@ -69,7 +70,9 @@ void HuntersAndDucks::Initialize(Engine& engine) {
     m_profSimDucks = m_profiler.Register("sim.ducks");
     m_profSimFx = m_profiler.Register("sim.fx");
 
+    LoadArtAssets(engine.GetRenderer());
     BuildSceneMeshes(engine.GetRenderer());
+    // First-run rebuild of every saved artifact after defaults were migrated.
     SaveConfig();
 }
 
@@ -130,7 +133,8 @@ void HuntersAndDucks::Update(float dt, Input& input) {
             ApplyInputSettings(input);
             ApplyRelativeMouse(input);
             m_engine->SetVSync(m_vsync);
-            m_engine->SetPostProcessPreset(game::ToRendererPreset(m_postFx));
+            m_engine->SetLowLatency(m_lowLatency);
+            ApplyPostFxSettings();
         }
     }
 

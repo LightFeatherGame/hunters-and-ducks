@@ -29,6 +29,7 @@ void HuntersAndDucks::Reset() {
     m_pitch = game::World::kBasePitch;
     m_recoil = 0.0f;
     m_gunRecoil = 0.0f;
+    m_pumpTimer = 0.0f;
     m_shells = rul::kMaxShells;
     m_fireCooldown = 0.0f;
     m_reloadTimer = 0.0f;
@@ -108,6 +109,10 @@ void HuntersAndDucks::SpawnDuck() {
     d.bankPhase = RandFloat(m_rng, 0.0f, kTwoPi);
     d.animTime = 0.0f;
     d.t = 0.0f;
+    d.glide = 0.0f;
+    d.flapAmp = rul::kDuckFlapAmp;
+    d.pitch = 0.0f;
+    d.bankTarget = 0.0f;
     d.wingAngle = std::sin(d.flapPhase) * rul::kDuckFlapAmp;
     d.pos = DuckFlightPos(d, 0.0f);
     m_ducks.push_back(d);
@@ -127,6 +132,7 @@ void HuntersAndDucks::UpdatePlaying(float dt, Input& input) {
     const float recoilDamp = Clamp(rul::kRecoilDecay * dt, 0.0f, 1.0f);
     m_recoil -= m_recoil * recoilDamp;
     m_gunRecoil -= m_gunRecoil * Clamp(rul::kRecoilDecay * 1.15f * dt, 0.0f, 1.0f);
+    m_pumpTimer = (std::max)(0.0f, m_pumpTimer - dt);
 
     UpdateAim(dt, input);
     UpdateWeapon(dt, input);
@@ -302,6 +308,7 @@ void HuntersAndDucks::FireShotgun(Input& input) {
     m_muzzleFlashTimer = rul::kMuzzleFlashSeconds;
     m_recoil += rul::kRecoilPitchKick;
     m_gunRecoil = 1.0f;
+    m_pumpTimer = 0.27f;
 
     if (m_vibrationLevel > 0) {
         const auto& rumble = game::kVibrationLevels[m_vibrationLevel];
@@ -406,10 +413,21 @@ void HuntersAndDucks::UpdateDucks(float dt) {
                 continue;
             }
             d.pos = DuckFlightPos(d, d.t);
-            d.flapPhase += dt * species.flapSpeed * kTwoPi;
+            // Alternate powered wing beats with short glides. The body pitches
+            // with the climb/dive slope and banks into every wobble turn.
+            const float glideWave = 0.5f + 0.5f * std::sin(d.animTime * 1.15f + d.phase * 1.7f);
+            const float wantGlide = (glideWave > 0.64f) ? 1.0f : 0.0f;
+            d.glide += (wantGlide - d.glide) * (std::min)(1.0f, dt * 3.2f);
+            d.flapPhase += dt * species.flapSpeed * kTwoPi * (1.0f - 0.38f * d.glide);
             d.bankPhase += dt * rul::kDuckBankSpeed;
-            d.wingAngle = std::sin(d.flapPhase) * rul::kDuckFlapAmp;
-            d.bank = std::sin(d.bankPhase + d.phase) * rul::kDuckBankMax;
+            d.flapAmp = rul::kDuckFlapAmp * (1.0f - 0.56f * d.glide);
+            d.wingAngle = std::sin(d.flapPhase) * d.flapAmp + d.glide * 0.11f;
+            const float bankWave = std::sin(d.bankPhase + d.phase);
+            d.bankTarget = bankWave * rul::kDuckBankMax * (1.0f + 0.28f * d.glide);
+            d.bank += (d.bankTarget - d.bank) * (std::min)(1.0f, dt * 5.0f);
+            const float verticalSlope = std::cos(d.t * 3.14159265f) * d.arc * 3.14159265f;
+            const float wantPitch = std::atan2(verticalSlope, (std::max)(1.0f, Length(d.end - d.spawn)));
+            d.pitch += (wantPitch - d.pitch) * (std::min)(1.0f, dt * 4.5f);
             continue;
         }
 
@@ -428,6 +446,7 @@ void HuntersAndDucks::UpdateDucks(float dt) {
                 d.landedTime = 0.0f;
                 d.wingAngle = 0.10f;
                 d.bank = 0.0f;
+                d.glide = 1.0f;
                 if (overWater) {
                     SpawnSplash(d.pos, rul::kSplashParticles);
                 } else {
@@ -500,13 +519,27 @@ void HuntersAndDucks::UpdatePopups(float dt) {
     if (m_popups.empty()) m_popupCursor = 0;
 }
 
-void HuntersAndDucks::AddParticle(const Particle& p) {
-    if (m_particles.size() < (size_t)rul::kMaxParticles) {
-        m_particles.push_back(p);
-    } else {
-        m_particles[(size_t)(m_particleCursor % rul::kMaxParticles)] = p;
-        m_particleCursor = (m_particleCursor + 1) % rul::kMaxParticles;
+int HuntersAndDucks::ParticleBudget() const {
+    switch (m_effectsQuality) {
+    case EffectsQuality::Performance: return (std::max)(48, rul::kMaxParticles / 2);
+    case EffectsQuality::Balanced:    return (std::max)(48, (rul::kMaxParticles * 3) / 4);
+    case EffectsQuality::High:
+    default:                          return rul::kMaxParticles;
     }
+}
+
+void HuntersAndDucks::AddParticle(const Particle& p) {
+    const size_t budget = (size_t)ParticleBudget();
+    if (m_particles.size() < budget) {
+        m_particles.push_back(p);
+        return;
+    }
+    if (budget == 0) return;
+    // While sliding quality down, allow the vector to drain naturally back to
+    // the smaller budget instead of releasing and reallocating storage.
+    const size_t activeBudget = (std::min)(budget, (size_t)rul::kMaxParticles);
+    m_particles[(size_t)(m_particleCursor % activeBudget)] = p;
+    m_particleCursor = (m_particleCursor + 1) % (int)activeBudget;
 }
 
 void HuntersAndDucks::SpawnFeathers(const Vec3& pos, const game::DuckType& type, int count) {

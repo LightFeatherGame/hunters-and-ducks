@@ -1,0 +1,48 @@
+{
+  "format": "LMF1",
+  "generator": "tools/generate_models.mjs",
+  "models": [
+    {
+      "file": "mallard_body.lmesh",
+      "vertices": 6528,
+      "triangles": 2176,
+      "bytes": 287248
+    },
+    {
+      "file": "mallard_wing.lmesh",
+      "vertices": 564,
+      "triangles": 188,
+      "bytes": 24832
+    },
+    {
+      "file": "teal_body.lmesh",
+      "vertices": 6528,
+      "triangles": 2176,
+      "bytes": 287248
+    },
+    {
+      "file": "teal_wing.lmesh",
+      "vertices": 564,
+      "triangles": 188,
+      "bytes": 24832
+    },
+    {
+      "file": "golden_body.lmesh",
+      "vertices": 6528,
+      "triangles": 2176,
+      "bytes": 287248
+    },
+    {
+      "file": "golden_wing.lmesh",
+      "vertices": 564,
+      "triangles": 188,
+      "bytes": 24832
+    },
+    {
+      "file": "shotgun.lmesh",
+      "vertices": 2772,
+      "triangles": 924,
+      "bytes": 121984
+    }
+  ]
+}

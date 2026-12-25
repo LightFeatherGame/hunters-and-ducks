@@ -53,6 +53,7 @@ DataStore MakeDefaultStore() {
     store.Set(cfg::kShowHud,            d.showHud);
     store.Set(cfg::kRelativeMouse,      d.relativeMouse);
     store.Set(cfg::kPostFx,             (int32_t)d.postFx);
+    store.Set(cfg::kEffectsQuality,     (int32_t)d.effectsQuality);
     store.Set(cfg::kVibrationLevel,     (int32_t)d.vibrationLevel);
     store.Set(cfg::kHighScore,          (int32_t)0);
     store.Set(cfg::kLastWave,           (int32_t)1);
@@ -206,6 +207,8 @@ void HuntersAndDucks::ApplyConfigValues() {
     m_relativeMouse  = m_config.GetBool(cfg::kRelativeMouse, d.relativeMouse);
     m_postFx = (PostFx)Clamp((int)m_config.GetInt32(cfg::kPostFx, (int32_t)d.postFx),
                              0, game::Text::kPostFxLabelCount - 1);
+    m_effectsQuality = (EffectsQuality)Clamp((int)m_config.GetInt32(cfg::kEffectsQuality,
+                                                  (int32_t)d.effectsQuality), 0, 2);
 
     // Migrates the legacy boolean vibration key to the 0..3 intensity level.
     m_vibrationLevel = (int)m_config.GetInt32(cfg::kVibrationLevel,
@@ -233,6 +236,7 @@ void HuntersAndDucks::SaveConfig() {
     m_config.Set(cfg::kInvertGamepadY,     m_invertGamepadY);
     m_config.Set(cfg::kLowLatency,         m_lowLatency);
     m_config.Set(cfg::kPostFx,             (int32_t)m_postFx);
+    m_config.Set(cfg::kEffectsQuality,     (int32_t)m_effectsQuality);
     m_config.Set(cfg::kVibrationLevel,     (int32_t)m_vibrationLevel);
     m_config.Set(cfg::kVibrationLegacy,    m_vibrationLevel > 0); // legacy key
     m_config.Set(cfg::kHighScore,          (int32_t)m_highScore);
@@ -259,12 +263,13 @@ void HuntersAndDucks::ResetSettings(Input& input) {
     m_invertGamepadY = d.invertGamepadY;
     m_lowLatency = d.lowLatency;
     m_postFx = d.postFx;
+    m_effectsQuality = d.effectsQuality;
     m_vibrationLevel = d.vibrationLevel;
     ApplyInputSettings(input);
     SetRelativeMouseMode(input, d.relativeMouse);
     m_engine->SetLowLatency(d.lowLatency);
     m_engine->SetVSync(d.vsync);
-    m_engine->SetPostProcessPreset(game::ToRendererPreset(m_postFx));
+    ApplyPostFxSettings();
     SaveConfig();
 }
 
@@ -323,6 +328,66 @@ void HuntersAndDucks::EnsureUi(Renderer& renderer) {
     theme.shadow      = col::kUiShadow;
     theme.itemHeight = lay::kUiItemHeight;
     theme.spacing = lay::kUiSpacing;
+    theme.padding = 16.0f;
+    theme.fontHeight = 16;
+    theme.pulseSpeed = 3.4f;
     m_canvas = std::make_unique<ui::RendererCanvas>(renderer);
     m_ui = std::make_unique<ui::Ui>(m_engine->GetInput(), *m_canvas, theme);
+}
+
+// Golden-hour grade layered over the renderer presets. Keeping this mapping in
+// one method makes live config reloads and RESET DEFAULTS use the same path.
+void HuntersAndDucks::ApplyPostFxSettings() {
+    if (!m_engine) return;
+    m_engine->SetPostProcessPreset(game::ToRendererPreset(m_postFx));
+    auto p = m_engine->GetRenderer().PostProcess();
+    switch (m_postFx) {
+    case PostFx::Off:
+        p.enabled = false;
+        break;
+    case PostFx::Low:
+        p.exposure = 1.03f; p.bloomIntensity = 0.20f; p.bloomPasses = 1;
+        p.vignette = 0.18f; p.saturation = 1.05f; p.contrast = 1.03f;
+        break;
+    case PostFx::Medium:
+        p.exposure = 1.07f; p.bloomThreshold = 0.76f; p.bloomIntensity = 0.31f;
+        p.bloomPasses = 1; p.vignette = 0.25f; p.saturation = 1.10f; p.contrast = 1.04f;
+        break;
+    case PostFx::High:
+        p.exposure = 1.09f; p.bloomThreshold = 0.72f; p.bloomIntensity = 0.40f;
+        p.bloomPasses = 2; p.vignette = 0.28f; p.saturation = 1.15f; p.contrast = 1.06f;
+        p.grain = 0.009f; p.chromaticAberration = 0.0009f;
+        break;
+    case PostFx::Cinematic:
+        p.exposure = 1.11f; p.bloomThreshold = 0.66f; p.bloomIntensity = 0.49f;
+        p.bloomPasses = 2; p.vignette = 0.42f; p.saturation = 1.20f; p.contrast = 1.09f;
+        p.grain = 0.019f; p.chromaticAberration = 0.0020f;
+        break;
+    }
+    m_engine->SetPostProcess(p);
+}
+
+// Loads the authored raster art from assets/textures. Every slot has a graceful
+// fallback in the UI, so a missing pack never prevents the game from starting.
+void HuntersAndDucks::LoadArtAssets(Renderer& renderer) {
+    struct Entry { Renderer::TextureId* slot; const char* file; };
+    const Entry entries[] = {
+        { &m_texPaper,    "assets/textures/ui_paper.tga" },
+        { &m_texVignette, "assets/textures/ui_vignette.tga" },
+        { &m_texEmblem,   "assets/textures/ui_emblem.tga" },
+        { &m_texCompass,  "assets/textures/ui_compass.tga" },
+        { &m_texShell,    "assets/textures/ui_shell.tga" },
+        { &m_texFeather,  "assets/textures/ui_feather.tga" }
+    };
+    m_artTexturesLoaded = 0;
+    for (const auto& entry : entries) {
+        game::assets::TextureData tex;
+        if (game::assets::LoadTga(entry.file, tex)) {
+            const Renderer::TextureId id = renderer.CreateTexture(tex.rgba.data(), tex.width, tex.height);
+            if (id != Renderer::InvalidTexture) {
+                *entry.slot = id;
+                ++m_artTexturesLoaded;
+            }
+        }
+    }
 }

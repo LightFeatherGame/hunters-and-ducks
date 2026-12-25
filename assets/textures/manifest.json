@@ -1,0 +1,38 @@
+﻿[
+    {
+        "file":  "ui_compass.tga",
+        "bytes":  262162,
+        "width":  256,
+        "height":  256
+    },
+    {
+        "file":  "ui_emblem.tga",
+        "bytes":  1638418,
+        "width":  640,
+        "height":  640
+    },
+    {
+        "file":  "ui_feather.tga",
+        "bytes":  294930,
+        "width":  384,
+        "height":  192
+    },
+    {
+        "file":  "ui_paper.tga",
+        "bytes":  1048594,
+        "width":  512,
+        "height":  512
+    },
+    {
+        "file":  "ui_shell.tga",
+        "bytes":  131090,
+        "width":  128,
+        "height":  256
+    },
+    {
+        "file":  "ui_vignette.tga",
+        "bytes":  1048594,
+        "width":  512,
+        "height":  512
+    }
+]

@@ -1,5 +1,6 @@
 #pragma once
 #include "game_config.h"
+#include "asset_loader.h"
 #include "lightfeather_math.h"
 #include "lightfeather_data.h"
 #include "lightfeather_ui.h"
@@ -54,6 +55,10 @@ struct Duck {
     lightfeather::Vec3 fallVel;
     float spinAngle = 0.0f;
     float spinSpeed = 0.0f;
+    float pitch = 0.0f;
+    float glide = 0.0f;
+    float flapAmp = 0.82f;
+    float bankTarget = 0.0f;
 };
 
 struct ScorePopup {
@@ -94,6 +99,9 @@ private:
     void SaveConfig();
     void RequestConfigSave();
     void ApplyConfigValues();
+    void ApplyPostFxSettings();
+    void ApplyEffectsQuality(lightfeather::Renderer& renderer);
+    void LoadArtAssets(lightfeather::Renderer& renderer);
     void ResetSettings(lightfeather::Input& input);
     void ApplyInputSettings(lightfeather::Input& input);
     void SetRelativeMouseMode(lightfeather::Input& input, bool enable);
@@ -123,6 +131,7 @@ private:
 
     // --- 3D scene (game_scene.cpp) ---
     void BuildSceneMeshes(lightfeather::Renderer& renderer);
+    int ParticleBudget() const;
     void RenderScene3D(lightfeather::Renderer& renderer);
     lightfeather::Vec3 AimDirection() const;
     lightfeather::Mat4 CameraWorldMatrix() const;
@@ -158,6 +167,11 @@ private:
     void DrawLine(lightfeather::Renderer& renderer, float x0, float y0, float x1, float y1,
                   float thickness, const lightfeather::Color& color);
     lightfeather::ui::Font& FontForHeight(int pixelHeight);
+    lightfeather::ui::Font& DisplayFontForHeight(int pixelHeight);
+    void DrawDisplayText(lightfeather::Renderer& renderer, const char* text, float x, float y,
+                         int pixelHeight, const lightfeather::Color& color);
+    void DrawArtTexture(lightfeather::Renderer& renderer, lightfeather::Renderer::TextureId texture,
+                        float x, float y, float w, float h, const lightfeather::Color& tint) const;
     lightfeather::ui::NavState MakeNavState() const;
     void DrawCenteredUiText(const char* text, float cx, float y, const lightfeather::Color& color);
 
@@ -180,6 +194,7 @@ private:
     float m_pitch = game::World::kBasePitch;
     float m_recoil = 0.0f;
     float m_gunRecoil = 0.0f;
+    float m_pumpTimer = 0.0f;
     int m_shells = game::Rules::kMaxShells;
     float m_fireCooldown = 0.0f;
     float m_reloadTimer = 0.0f;
@@ -214,6 +229,7 @@ private:
     lightfeather::Renderer::MeshId m_plantsMesh = lightfeather::Renderer::InvalidMesh;
     lightfeather::Renderer::MeshId m_dockMesh = lightfeather::Renderer::InvalidMesh;
     lightfeather::Renderer::MeshId m_cloudsMesh = lightfeather::Renderer::InvalidMesh;
+    lightfeather::Renderer::MeshId m_backdropMesh = lightfeather::Renderer::InvalidMesh;
     lightfeather::Renderer::MeshId m_rippleMesh = lightfeather::Renderer::InvalidMesh;
     lightfeather::Renderer::MeshId m_gunMesh = lightfeather::Renderer::InvalidMesh;
     lightfeather::Renderer::MeshId m_featherMesh = lightfeather::Renderer::InvalidMesh;
@@ -221,6 +237,15 @@ private:
     lightfeather::Renderer::MeshId m_duckBodyMesh[game::kDuckTypeCount] = {};
     lightfeather::Renderer::MeshId m_duckWingMesh[game::kDuckTypeCount] = {};
     bool m_sceneBuilt = false;
+    // Authored raster textures and model loading diagnostics (shown in the menu field card).
+    lightfeather::Renderer::TextureId m_texPaper = lightfeather::Renderer::InvalidTexture;
+    lightfeather::Renderer::TextureId m_texVignette = lightfeather::Renderer::InvalidTexture;
+    lightfeather::Renderer::TextureId m_texEmblem = lightfeather::Renderer::InvalidTexture;
+    lightfeather::Renderer::TextureId m_texCompass = lightfeather::Renderer::InvalidTexture;
+    lightfeather::Renderer::TextureId m_texShell = lightfeather::Renderer::InvalidTexture;
+    lightfeather::Renderer::TextureId m_texFeather = lightfeather::Renderer::InvalidTexture;
+    int m_artTexturesLoaded = 0;
+    int m_modelsLoaded = 0;
     lightfeather::Mat4 m_lastViewProj{};
 
     // Menu / settings state
@@ -236,6 +261,7 @@ private:
     bool m_lowLatency = game::kDefaultSettings.lowLatency;
     bool m_vsync = game::kDefaultSettings.vsync;
     PostFx m_postFx = game::kDefaultSettings.postFx;
+    EffectsQuality m_effectsQuality = game::kDefaultSettings.effectsQuality;
     bool m_showHud = game::kDefaultSettings.showHud;
     int m_vibrationLevel = game::kDefaultSettings.vibrationLevel;
     bool m_relativeMouse = game::kDefaultSettings.relativeMouse;
@@ -246,6 +272,7 @@ private:
     lightfeather::Engine* m_engine = nullptr;
     lightfeather::DataStore m_config;
     std::unordered_map<int, std::unique_ptr<lightfeather::ui::Font>> m_fonts;
+    std::unordered_map<int, std::unique_ptr<lightfeather::ui::Font>> m_displayFonts;
     std::unique_ptr<lightfeather::ui::RendererCanvas> m_canvas;
     std::unique_ptr<lightfeather::ui::Ui> m_ui;
     bool m_navUp = false;
@@ -270,7 +297,7 @@ private:
     uint32_t m_profUI = game::FrameProfiler::kInvalidSection;
     uint32_t m_profSimDucks = game::FrameProfiler::kInvalidSection;
     uint32_t m_profSimFx = game::FrameProfiler::kInvalidSection;
-    bool m_showProfiler = true;
+    bool m_showProfiler = false;
     int m_profilerOverlayCounter = 0;
     char m_profilerLine1[160] = {};
     char m_profilerLine2[160] = {};
