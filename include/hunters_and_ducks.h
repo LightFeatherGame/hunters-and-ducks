@@ -109,7 +109,7 @@ private:
     void UpdateAim(float dt, lightfeather::Input& input);
     void UpdateWeapon(float dt, lightfeather::Input& input);
     void FireShotgun(lightfeather::Input& input);
-    void HitDuck(Duck& duck, const lightfeather::Vec3& shotDir, lightfeather::Input& input);
+    void HitDuck(Duck& duck, const lightfeather::Vec3& shotDir);
     void UpdateDucks(float dt);
     void UpdateParticles(float dt);
     void UpdatePopups(float dt);

@@ -56,6 +56,13 @@ void HuntersAndDucks::StartWave(int wave) {
     m_quota = (std::min)(m_quota, m_waveTotal);
 
     m_ducks.clear();
+    m_ducks.reserve(rul::kMaxDucks);
+    if (m_particles.capacity() < (size_t)rul::kMaxParticles) {
+        m_particles.reserve((size_t)rul::kMaxParticles);
+    }
+    if (m_popups.capacity() < (size_t)rul::kMaxPopups) {
+        m_popups.reserve((size_t)rul::kMaxPopups);
+    }
     m_waveIntroTimer = rul::kWaveStartDelay;
     m_spawnTimer = rul::kFirstSpawnDelay;
 }
@@ -326,7 +333,7 @@ void HuntersAndDucks::FireShotgun(Input& input) {
     }
 
     if (best >= 0) {
-        HitDuck(m_ducks[(size_t)best], dir, input);
+        HitDuck(m_ducks[(size_t)best], dir);
         return;
     }
 
@@ -342,7 +349,7 @@ void HuntersAndDucks::FireShotgun(Input& input) {
     }
 }
 
-void HuntersAndDucks::HitDuck(Duck& duck, const Vec3& shotDir, Input& input) {
+void HuntersAndDucks::HitDuck(Duck& duck, const Vec3& shotDir) {
     const auto& species = game::kDuckTypes[duck.type];
     duck.hit = true;
     const Vec3 flightVel = (duck.end - duck.spawn) * (1.0f / (std::max)(0.5f, duck.duration));
@@ -377,12 +384,7 @@ void HuntersAndDucks::HitDuck(Duck& duck, const Vec3& shotDir, Input& input) {
         m_popupCursor = (m_popupCursor + 1) % rul::kMaxPopups;
     }
 
-    if (m_vibrationLevel > 0) {
-        const auto& rumble = game::kVibrationLevels[m_vibrationLevel];
-        input.SetVibration(0, rumble.leftMotor, rumble.rightMotor);
-        m_vibrationTimer = tmg::kVibrationPulseSeconds;
-        m_vibrationActive = true;
-    }
+    // Vibration already triggered by FireShotgun(); avoid a duplicate XInput call.
 }
 
 void HuntersAndDucks::UpdateDucks(float dt) {
