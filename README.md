@@ -3,7 +3,7 @@
 3D first-person duck hunting game built in **C++ / DirectX 11** on top of **LightFeather Engine**.
 
 ## Features
-- 3D lakeside scene rendered by `lightfeather-renderer` (depth buffer, indexed meshes, directional light, fog) with post-processing: HDR bloom, FXAA, ACES tonemap, color grading, vignette, grain and chromatic aberration (configurable in **Settings → Video → POST FX**).
+- 3D lakeside scene rendered by `lightfeather-renderer` (depth buffer, indexed meshes, directional light, fog, directional shadow map, Blinn-Phong materials) with post-processing: HDR bloom, FXAA, ACES tonemap, color grading, vignette, grain and chromatic aberration (configurable in **Settings → Video → POST FX**).
 - Procedural geometry only: terrain, pond, dock, reeds, trees, clouds, ducks, shotgun, and particle sprites are generated at startup (no external assets).
 - First-person hunter on a dock with mouse/gamepad/keyboard aiming, recoil, muzzle flash/smoke, and hit feedback.
 - Animated duck flock: flapping wings, banking flight paths, hit/fall physics, feather bursts, splashes, and score popups.

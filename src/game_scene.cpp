@@ -805,9 +805,10 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
     const Vec3 shadowFocus = firstPerson ? Vec3{ eye.x * 0.25f, 0.0f, eye.z - 18.0f }
                                          : Vec3{ 0.0f, 0.5f, -14.0f };
     const Vec3 lightDirN = Normalize(w::kLightDir);
-    const Mat4 lightView = LookAtLH(shadowFocus + lightDirN * 90.0f, shadowFocus, Vec3{ 0.0f, 1.0f, 0.0f });
-    const float shadowExtent = 58.0f;
-    const Mat4 lightProj = OrthographicOffCenterLH(-shadowExtent, shadowExtent, -38.0f, 38.0f, 1.0f, 190.0f);
+    const Mat4 lightView = LookAtLH(shadowFocus + lightDirN * w::kShadowDistance, shadowFocus, Vec3{ 0.0f, 1.0f, 0.0f });
+    const Mat4 lightProj = OrthographicOffCenterLH(-w::kShadowExtentX, w::kShadowExtentX,
+                                                   -w::kShadowExtentZ, w::kShadowExtentZ,
+                                                   w::kShadowNear, w::kShadowFar);
     const Mat4 lightVP = lightProj * lightView;
     auto duckWorld = [&](const Duck& d, Mat4& outBody, Mat4& outRight, Mat4& outLeft) {
         const int type = (d.type >= 0 && d.type < game::kDuckTypeCount) ? d.type : 0;
@@ -829,7 +830,7 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
         outLeft = Translation(Vec3{ -hingeX, hingeY, hingeZ }) * RotationZ(-d.wingAngle) * Scaling(-1.0f, 1.0f, 1.0f);
         return type;
     };
-    if (renderer.BeginShadowPass(lightVP, 2048)) {
+    if (renderer.BeginShadowPass(lightVP, w::kShadowMapSize)) {
         renderer.DrawMesh(m_terrainMesh, Mat4{});
         renderer.DrawMesh(m_dockMesh, Mat4{});
         renderer.DrawMesh(m_plantsMesh, Mat4{});
@@ -845,7 +846,7 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
         renderer.EndShadowPass();
         params.shadowsEnabled = true;
         params.lightViewProj = lightVP;
-        params.shadowMapSize = 2048.0f;
+        params.shadowMapSize = static_cast<float>(w::kShadowMapSize);
     }
 
     renderer.Begin3D(params);

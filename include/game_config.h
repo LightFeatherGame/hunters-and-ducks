@@ -376,6 +376,14 @@ namespace World {
     constexpr float kFogStart                 = 46.0f;
     constexpr float kFogEnd                   = 155.0f;
     constexpr float kFogAmount                = 0.88f;
+
+    // Directional shadow map (single cascade) covering the hunting area.
+    constexpr int   kShadowMapSize            = 2048;
+    constexpr float kShadowExtentX            = 58.0f;
+    constexpr float kShadowExtentZ            = 38.0f;
+    constexpr float kShadowNear               = 1.0f;
+    constexpr float kShadowFar                = 190.0f;
+    constexpr float kShadowDistance           = 90.0f;
     constexpr float kCinematicOrbitX          = 3.2f;
     constexpr float kCinematicOrbitSpeed      = 0.10f;
     constexpr float kCinematicY               = 3.0f;
@@ -632,6 +640,7 @@ namespace Text {
     // HUD
     constexpr const char* kScoreLabel        = "SCORE";
     constexpr const char* kBestLabel         = "BEST";
+    constexpr const char* kHudStatsFmt       = "DRAWS %u  TRIS %u  SHADOW %u";
     constexpr const char* kWaveLabel         = "WAVE";
     constexpr const char* kBagLabel          = "BAG";
     constexpr const char* kReloading         = "RELOADING";

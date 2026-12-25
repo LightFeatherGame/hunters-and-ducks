@@ -195,7 +195,7 @@ void HuntersAndDucks::RenderHUD(Renderer& renderer) {
     // Renderer stats (engine debug info)
     const auto& rs = renderer.Stats();
     char rsBuf[96];
-    std::snprintf(rsBuf, sizeof(rsBuf), "DRAWS %u  TRIS %u  SHADOW %u",
+    std::snprintf(rsBuf, sizeof(rsBuf), txt::kHudStatsFmt,
                   rs.drawCalls, rs.triangles, rs.shadowDraws);
     DrawTextAt(renderer, rsBuf, bestX, lay::kHudTopY + 30.0f, 13, col::kHudDim);
 
