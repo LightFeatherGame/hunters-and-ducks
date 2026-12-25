@@ -12,6 +12,7 @@
 - Configurable settings saved to `hunters_and_ducks.cfg/.dat/.json`; rebinds saved to `lightfeather_input.cfg`.
 - Built-in frame profiler (`F3`) and optional low-latency present path.
 - Engine-owned job system (`Engine::Jobs()`) with a lazily created worker pool, work stealing, `ParallelFor`, completion handles and safe nested waits.
+- Per-frame `LinearArena` (`Engine::FrameArena()`) with on-demand virtual-memory commits, aligned allocation, rollback markers and zero-allocation reuse.
 
 ## Controls
 Default bindings (can be changed in **Controls**):
@@ -64,4 +65,4 @@ cmake --build build-cmake
 - `src/game_ui.cpp` - HUD and all screens
 - `src/main.cpp` - WinMain entry point
 - `run.bat` - clang build/run script
-- `deps/lightfeather-engine` - engine core and job system (`include/lightfeather_jobs.h`, `src/lightfeather_jobs.cpp`), plus renderer/input/ui/data/math submodules
+- `deps/lightfeather-engine` - engine core, job system and frame arena (`include/lightfeather_jobs.h`, `src/lightfeather_jobs.cpp`, `include/lightfeather_memory.h`, `src/lightfeather_memory.cpp`), plus renderer/input/ui/data/math submodules
