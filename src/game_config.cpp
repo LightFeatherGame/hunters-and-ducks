@@ -214,7 +214,14 @@ void HuntersAndDucks::ApplyConfigValues() {
     m_highScore = (std::max)(0, (int)m_config.GetInt32(cfg::kHighScore, 0));
 }
 
+void HuntersAndDucks::RequestConfigSave() {
+    m_configSavePending = true;
+    m_configSaveTimer = game::Timing::kConfigSaveDebounceSeconds;
+}
+
 void HuntersAndDucks::SaveConfig() {
+    m_configSavePending = false;
+    m_configSaveTimer = 0.0f;
     m_config.Set(cfg::kDifficulty,         (int32_t)m_difficulty);
     m_config.Set(cfg::kMouseSensitivity,   m_mouseSensitivity);
     m_config.Set(cfg::kGamepadDeadZone,    m_gamepadDeadZone);

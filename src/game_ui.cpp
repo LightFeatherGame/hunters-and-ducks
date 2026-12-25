@@ -495,73 +495,73 @@ void HuntersAndDucks::RenderSettings(Renderer& renderer) {
 
     namespace lim = game::ConfigLimit;
     if (m_settingsTab == 0) {
-        if (m_ui->Checkbox(txt::kHudLabel, m_showHud)) SaveConfig();
+        if (m_ui->Checkbox(txt::kHudLabel, m_showHud)) RequestConfigSave();
         addDesc(txt::kHudHint);
         if (m_ui->Checkbox(txt::kVSyncLabel, m_vsync)) {
             m_engine->SetVSync(m_vsync);
-            SaveConfig();
+            RequestConfigSave();
         }
         addDesc(txt::kVSyncHint);
         if (m_ui->Checkbox(txt::kLowLatencyLabel, m_lowLatency)) {
             m_engine->SetLowLatency(m_lowLatency);
-            SaveConfig();
+            RequestConfigSave();
         }
         addDesc(txt::kLowLatencyHint);
         int postFx = (int)m_postFx;
         if (m_ui->Option(txt::kPostFxLabel, postFx, txt::kPostFxLabels, txt::kPostFxLabelCount)) {
             m_postFx = (PostFx)Clamp(postFx, 0, txt::kPostFxLabelCount - 1);
             m_engine->SetPostProcessPreset(game::ToRendererPreset(m_postFx));
-            SaveConfig();
+            RequestConfigSave();
         }
         addDesc(txt::kPostFxHint);
         int difficulty = (int)m_difficulty;
         if (m_ui->Option(txt::kDifficultyLabel, difficulty, game::kDifficultyLabels,
                          (int)(sizeof(game::kDifficultyLabels) / sizeof(game::kDifficultyLabels[0])))) {
             m_difficulty = (Difficulty)difficulty;
-            SaveConfig();
+            RequestConfigSave();
         }
         addDesc(txt::kDifficultyHint);
     } else if (m_settingsTab == 1) {
         if (m_ui->SliderFloat(txt::kMouseSensLabel, m_mouseSensitivity,
                               lim::kMouseSensitivityMin, lim::kMouseSensitivityMax)) {
             ApplyInputSettings(input);
-            SaveConfig();
+            RequestConfigSave();
         }
         addDesc(txt::kMouseSensHint);
         if (m_ui->Checkbox(txt::kInvertMouseLabel, m_invertMouseY)) {
             ApplyInputSettings(input);
-            SaveConfig();
+            RequestConfigSave();
         }
         addDesc(txt::kInvertMouseHint);
         int mouseMode = m_relativeMouse ? 0 : 1; // LOCKED=0, CURSOR=1 (matches labels)
         if (m_ui->Option(txt::kMouseModeLabel, mouseMode, game::kMouseModeLabels,
                          (int)(sizeof(game::kMouseModeLabels) / sizeof(game::kMouseModeLabels[0])))) {
             SetRelativeMouseMode(input, mouseMode == 0);
-            SaveConfig();
+            RequestConfigSave();
         }
         addDesc(txt::kMouseModeHint);
     } else {
         if (m_ui->SliderFloat(txt::kDeadZoneLabel, m_gamepadDeadZone,
                               lim::kDeadZoneMin, lim::kDeadZoneMax)) {
             ApplyInputSettings(input);
-            SaveConfig();
+            RequestConfigSave();
         }
         addDesc(txt::kDeadZoneHint);
         if (m_ui->SliderFloat(txt::kStickSensLabel, m_gamepadSensitivity,
                               lim::kStickSensitivityMin, lim::kStickSensitivityMax)) {
             ApplyInputSettings(input);
-            SaveConfig();
+            RequestConfigSave();
         }
         addDesc(txt::kStickSensHint);
         if (m_ui->Checkbox(txt::kInvertStickLabel, m_invertGamepadY)) {
             ApplyInputSettings(input);
-            SaveConfig();
+            RequestConfigSave();
         }
         addDesc(txt::kInvertStickHint);
         if (m_ui->Option(txt::kVibrationLabel, m_vibrationLevel, game::kVibrationLabels,
                          game::kVibrationLevelCount)) {
             if (m_vibrationLevel == 0) StopVibration(input);
-            SaveConfig();
+            RequestConfigSave();
         }
         addDesc(txt::kVibrationHint);
     }

@@ -52,7 +52,7 @@ enum class GameAction : lightfeather::Input::ActionId {
 namespace game {
 
 // Release version of Hunters and Ducks (SemVer).
-constexpr const char* kGameVersion = "1.2.0";
+constexpr const char* kGameVersion = "1.3.0";
 
 constexpr auto Aid(GameAction action) -> lightfeather::Input::ActionId {
     return (lightfeather::Input::ActionId)action;
@@ -318,6 +318,7 @@ namespace Rules {
 namespace Timing {
     constexpr float kMaxDeltaSeconds          = 0.05f;
     constexpr float kConfigPollSeconds        = 3.0f;
+    constexpr float kConfigSaveDebounceSeconds = 0.25f;
     constexpr float kSplashSeconds            = 4.0f;
     constexpr float kEndScreenLockoutSeconds  = 0.4f;
     constexpr float kVibrationPulseSeconds    = 0.18f;

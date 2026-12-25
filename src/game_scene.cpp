@@ -842,17 +842,37 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
         dd.wingLeft = Translation(Vec3{ -hingeX, hingeY, hingeZ }) * RotationZ(-d.wingAngle) * Scaling(-1.0f, 1.0f, 1.0f);
     }
 
+    // Batch ducks by species and part (body / right wing / left wing) so each
+    // group renders with one instanced draw call instead of one per duck.
+    auto drawDucksInstanced = [&]() {
+        static const Color kWhite{ 1.0f, 1.0f, 1.0f, 1.0f };
+        for (int part = 0; part < 3; ++part) {
+            for (int t = 0; t < game::kDuckTypeCount; ++t) {
+                m_instWorlds.clear();
+                m_instTints.clear();
+                for (int i = 0; i < duckDrawCount; ++i) {
+                    const DuckDraw& dd = duckDraws[i];
+                    if (dd.type != t) continue;
+                    const Mat4 world = (part == 0) ? dd.body
+                        : (part == 1) ? dd.body * dd.wingRight
+                                      : dd.body * dd.wingLeft;
+                    m_instWorlds.push_back(world);
+                    m_instTints.push_back(kWhite);
+                }
+                if (m_instWorlds.empty()) continue;
+                const Renderer::MeshId mesh = (part == 0) ? m_duckBodyMesh[t] : m_duckWingMesh[t];
+                renderer.DrawMeshInstanced(mesh, m_instWorlds.data(), m_instTints.data(),
+                                           (int)m_instWorlds.size());
+            }
+        }
+    };
+
     const Mat4 gunWorld = firstPerson ? GunWorldMatrix() : Mat4{};
     if (renderer.BeginShadowPass(lightVP, w::kShadowMapSize)) {
         renderer.DrawMesh(m_terrainMesh, Mat4{});
         renderer.DrawMesh(m_dockMesh, Mat4{});
         renderer.DrawMesh(m_plantsMesh, Mat4{});
-        for (int i = 0; i < duckDrawCount; ++i) {
-            const DuckDraw& dd = duckDraws[i];
-            renderer.DrawMesh(m_duckBodyMesh[dd.type], dd.body);
-            renderer.DrawMesh(m_duckWingMesh[dd.type], dd.body * dd.wingRight);
-            renderer.DrawMesh(m_duckWingMesh[dd.type], dd.body * dd.wingLeft);
-        }
+        drawDucksInstanced();
         if (firstPerson) renderer.DrawMesh(m_gunMesh, gunWorld);
         renderer.EndShadowPass();
         params.shadowsEnabled = true;
@@ -887,41 +907,46 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
     }
 
     // Animated ducks.
-    for (int i = 0; i < duckDrawCount; ++i) {
-        const DuckDraw& dd = duckDraws[i];
-        renderer.DrawMesh(m_duckBodyMesh[dd.type], dd.body);
-        renderer.DrawMesh(m_duckWingMesh[dd.type], dd.body * dd.wingRight);
-        renderer.DrawMesh(m_duckWingMesh[dd.type], dd.body * dd.wingLeft);
-    }
+    drawDucksInstanced();
 
-    // Feathers, smoke, sparkles and water droplets (camera-facing).
-    for (const auto& p : m_particles) {
-        if (p.life <= 0.0f) {
-            continue;
+    // Feathers, smoke, sparkles and water droplets (camera-facing). Each mesh
+    // type is submitted as one instanced batch instead of one draw per particle.
+    auto drawParticleBatch = [&](bool feathers) {
+        m_instWorlds.clear();
+        m_instTints.clear();
+        for (const auto& p : m_particles) {
+            if (p.life <= 0.0f) continue;
+            if ((p.shape == ParticleShape::Feather) != feathers) continue;
+            const float invMax = 1.0f / (std::max)(p.maxLife, 0.001f);
+            const float lifeT = Clamp(p.life * invMax, 0.0f, 1.0f);
+            float fade = Clamp(lifeT / 0.42f, 0.0f, 1.0f);
+            if (p.shape == ParticleShape::Flash) fade = Clamp(lifeT * 1.25f, 0.0f, 1.0f);
+            Color c = p.color;
+            c.a *= fade;
+            Vec3 toCam = eye - p.pos;
+            if (Length(toCam) < 0.0001f) toCam = forward;
+            else toCam = Normalize(toCam);
+            const Mat4 facing = BasisFromForward(toCam, Vec3{ 0.0f, 1.0f, 0.0f });
+            if (feathers) {
+                m_instWorlds.push_back(Translation(p.pos) * facing * RotationZ(p.rotation) *
+                                       Scaling(p.size * 1.3f, p.size * 2.0f, p.size * 1.3f));
+            } else {
+                float s = p.size * 1.9f;
+                if (p.shape == ParticleShape::Smoke) s = p.size * 1.25f * (1.0f + (1.0f - lifeT) * 0.8f);
+                else if (p.shape == ParticleShape::Flash) s = p.size * 1.25f;
+                m_instWorlds.push_back(Translation(p.pos) * facing * RotationZ(p.rotation) *
+                                       Scaling(s, s, s));
+            }
+            m_instTints.push_back(c);
         }
-        const float invMax = 1.0f / (std::max)(p.maxLife, 0.001f);
-        const float lifeT = Clamp(p.life * invMax, 0.0f, 1.0f);
-        float fade = Clamp(lifeT / 0.42f, 0.0f, 1.0f);
-        if (p.shape == ParticleShape::Flash) fade = Clamp(lifeT * 1.25f, 0.0f, 1.0f);
-        Color c = p.color;
-        c.a *= fade;
-        Vec3 toCam = eye - p.pos;
-        if (Length(toCam) < 0.0001f) toCam = forward;
-        else toCam = Normalize(toCam);
-        const Mat4 facing = BasisFromForward(toCam, Vec3{ 0.0f, 1.0f, 0.0f });
-        if (p.shape == ParticleShape::Feather) {
-            const Mat4 world = Translation(p.pos) * facing * RotationZ(p.rotation) *
-                               Scaling(p.size * 1.3f, p.size * 2.0f, p.size * 1.3f);
-            renderer.DrawMesh(m_featherMesh, world, c);
-        } else {
-            float s = p.size * 1.9f;
-            if (p.shape == ParticleShape::Smoke) s = p.size * 1.25f * (1.0f + (1.0f - lifeT) * 0.8f);
-            else if (p.shape == ParticleShape::Flash) s = p.size * 1.25f;
-            const Mat4 world = Translation(p.pos) * facing * RotationZ(p.rotation) *
-                               Scaling(s, s, s);
-            renderer.DrawMesh(m_particleMesh, world, c);
+        if (!m_instWorlds.empty()) {
+            renderer.DrawMeshInstanced(feathers ? m_featherMesh : m_particleMesh,
+                                       m_instWorlds.data(), m_instTints.data(),
+                                       (int)m_instWorlds.size());
         }
-    }
+    };
+    drawParticleBatch(true);
+    drawParticleBatch(false);
 
     // First-person shotgun only while a hunt is on screen.
     if (firstPerson) {

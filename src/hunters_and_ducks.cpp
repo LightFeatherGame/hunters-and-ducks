@@ -58,11 +58,8 @@ void HuntersAndDucks::Initialize(Engine& engine) {
     m_particles.reserve(rul::kMaxParticles);
     m_popups.clear();
     m_popups.reserve(rul::kMaxPopups);
-    m_particles.clear();
-    m_popups.clear();
-    m_ducks.reserve(rul::kMaxDucks);
-    m_particles.reserve(rul::kMaxParticles);
-    m_popups.reserve(rul::kMaxPopups);
+    m_instWorlds.reserve((size_t)rul::kMaxParticles);
+    m_instTints.reserve((size_t)rul::kMaxParticles);
     BuildSceneMeshes(engine.GetRenderer());
     SaveConfig();
 }
@@ -125,6 +122,12 @@ void HuntersAndDucks::Update(float dt, Input& input) {
             m_engine->SetVSync(m_vsync);
             m_engine->SetPostProcessPreset(game::ToRendererPreset(m_postFx));
         }
+    }
+
+    // Flush debounced settings saves once UI edits settle.
+    if (m_configSavePending) {
+        m_configSaveTimer -= dt;
+        if (m_configSaveTimer <= 0.0f) SaveConfig();
     }
 
     m_sceneTime += dt;
@@ -208,6 +211,9 @@ void HuntersAndDucks::Update(float dt, Input& input) {
         }
         break;
     }
+
+    // Never lose a pending settings change on quit.
+    if (m_wantsQuit && m_configSavePending) SaveConfig();
 
     // One-time work on entering an end screen: no rumble, save the profile once.
     if (m_screen != screenBefore &&

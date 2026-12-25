@@ -92,6 +92,7 @@ private:
     // --- Configuration & input setup (game_config.cpp) ---
     void LoadConfig();
     void SaveConfig();
+    void RequestConfigSave();
     void ApplyConfigValues();
     void ResetSettings(lightfeather::Input& input);
     void ApplyInputSettings(lightfeather::Input& input);
@@ -170,6 +171,9 @@ private:
     std::vector<ScorePopup> m_popups;
     int m_particleCursor = 0;
     int m_popupCursor = 0;
+    // Scratch batches for instanced rendering (reserved once at startup).
+    std::vector<lightfeather::Mat4> m_instWorlds;
+    std::vector<lightfeather::Color> m_instTints;
 
     // Aiming / weapon
     float m_yaw = game::World::kBaseYaw;
@@ -251,6 +255,10 @@ private:
     bool m_navAccept = false;
     bool m_navCancel = false;
     float m_configCheckTimer = 0.0f;
+    // Debounced config persistence: rapid UI edits (slider drags) queue one
+    // async save after the user pauses instead of writing every frame.
+    bool m_configSavePending = false;
+    float m_configSaveTimer = 0.0f;
     float m_splashTimer = 0.0f;
     float m_blinkTimer = 0.0f;
     float m_playHintTimer = 0.0f;

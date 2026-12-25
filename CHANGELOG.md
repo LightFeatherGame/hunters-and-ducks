@@ -4,6 +4,14 @@ All notable changes to **Hunters and Ducks** are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-25
+
+### Changed
+- Ducks and particle sprites are now drawn with instanced rendering (`DrawMeshInstanced`), cutting 3D draw calls sharply in both the shadow and main passes.
+- Settings edits are now debounced (0.25 s) and flushed on exit, so dragging sliders no longer queues repeated async config writes.
+- Removed the duplicated gameplay vector reserve block in `Initialize`.
+- Updated LightFeather Engine to 1.4.0 (renderer 1.5.0).
+
 ## [1.2.0] - 2026-12-25
 
 ### Added
