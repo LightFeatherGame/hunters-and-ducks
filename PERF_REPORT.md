@@ -17,6 +17,8 @@ Version: game 1.4.0, engine 1.4.0, renderer 1.5.0
 CSV columns:
 `frame,dt_ms,wait_ms,input_ms,sim_ms,render_ms,present_ms,frame_ms,spike,update_ms,render_ms,scene3d_ms,ui_ms,sim.ducks_ms,sim.fx_ms`
 
+Note: `render_ms` appears twice (engine phase column and dynamic section with the same name). This is harmless but ambiguous in CSV; prefer the dynamic section names/values for game-instrumented timings. The first captured CSV was taken before the profiler timing fix, so its dynamic `update_ms` values are unreliable; the engine phase columns (`sim_ms`, `render_ms`, `present_ms`, `frame_ms`) are valid.
+
 ## Measured result (this run)
 
 | Metric | Avg | Max | Notes |
@@ -86,6 +88,8 @@ Profiler overlay: **F3** toggles. Shows FPS/frame, engine phases, renderer draw 
 - **Cause (confirmed):** with the flip-model waitable swap chain, frame-latency waiting was only enabled in "low latency" mode. In default mode the CPU could queue ahead up to the configured frame latency, causing intermittent `Present` stalls/jitter (profiler showed `render/present` spikes up to ~126 ms while CPU `update/scene3d/ui` stayed near 0).
 - **Fix:** `Engine::TickFrame()` now waits on the DXGI waitable swap-chain object whenever available (`WaitForFrameLatency()`), not only in low-latency mode. Low-latency still controls the queue depth (`SetMaximumFrameLatency` 1 vs 2).
 - **Profiler fix:** corrected a measurement bug where `RecordSample()` closed the active `update` section early; `update` timing is now measured across the full game update.
+
+Post-fix sanity capture (menu/splash, 1200 frames, temporary CSV): `fps=114.94 frame(avg/min/max)=8.70/2.64/96.50 wait(avg/max)=0.00/0.00 sim(avg/max)=0.03/0.10 render(avg/max)=8.26/14.06 present(avg/max)=8.26/14.06`. Present max dropped from 126.64 ms to 14.06 ms in this run; remaining frame max needs a gameplay capture to attribute (not in render/present buckets).
 
 ## Suggested next checks
 
