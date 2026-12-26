@@ -54,7 +54,26 @@ DataStore MakeDefaultStore() {
     store.Set(cfg::kRelativeMouse,      d.relativeMouse);
     store.Set(cfg::kPostFx,             (int32_t)d.postFx);
     store.Set(cfg::kEffectsQuality,     (int32_t)d.effectsQuality);
+    store.Set(cfg::kGraphicsPreset,     (int32_t)d.graphicsPreset);
+    store.Set(cfg::kShadowQuality,      (int32_t)d.shadowQuality);
+    store.Set(cfg::kReflectionQuality,  (int32_t)d.reflectionQuality);
+    store.Set(cfg::kFieldOfView,        d.fieldOfView);
+    store.Set(cfg::kExposure,           d.exposure);
+    store.Set(cfg::kBloomIntensity,     d.bloomIntensity);
+    store.Set(cfg::kVignette,           d.vignette);
+    store.Set(cfg::kFilmGrain,          d.filmGrain);
+    store.Set(cfg::kChromaticAberration, d.chromaticAberration);
+    store.Set(cfg::kAntiAliasing,       (int32_t)d.antiAliasing);
+    store.Set(cfg::kMsaaSamples,        d.msaaSamples);
+    store.Set(cfg::kSsao,               d.ssao);
+    store.Set(cfg::kFxaa,               d.antiAliasing == AntiAliasingMode::Fxaa);
+    store.Set(cfg::kTonemap,            d.tonemap);
     store.Set(cfg::kVibrationLevel,     (int32_t)d.vibrationLevel);
+    store.Set(cfg::kMasterVolume,       d.masterVolume);
+    store.Set(cfg::kMusicVolume,        d.musicVolume);
+    store.Set(cfg::kSfxVolume,          d.sfxVolume);
+    store.Set(cfg::kUiVolume,           d.uiVolume);
+    store.Set(cfg::kMuted,              d.muted);
     store.Set(cfg::kHighScore,          (int32_t)0);
     store.Set(cfg::kLastWave,           (int32_t)1);
     return store;
@@ -78,6 +97,11 @@ void SetupBindings(Input& input) {
     input.ClearContexts();
 
     auto& menu = input.AddContext("menu");
+    auto& play = input.AddContext("gameplay");
+    // ClearContexts only resets the active stack. The contexts persist, and
+    // Bind appends, so explicitly wipe both before installing the defaults.
+    menu.Clear();
+    play.Clear();
     menu.Bind(Aid(GameAction::MoveUp),    VK_UP);
     menu.Bind(Aid(GameAction::MoveUp),    'W');
     menu.Bind(Aid(GameAction::MoveUp),    GamepadButton::DPadUp);
@@ -100,7 +124,6 @@ void SetupBindings(Input& input) {
     menu.Bind(Aid(GameAction::Cancel),    VK_ESCAPE);
     menu.Bind(Aid(GameAction::Cancel),    GamepadButton::B);
 
-    auto& play = input.AddContext("gameplay");
     play.Bind(Aid(GameAction::MoveLeft),  VK_LEFT);
     play.Bind(Aid(GameAction::MoveLeft),  'A');
     play.Bind(Aid(GameAction::MoveLeft),  GamepadButton::DPadLeft);
@@ -171,6 +194,55 @@ const char* BindingLabel(const Input::Binding& b) {
 
 } // namespace game
 
+// Validates user-edited bindings without trusting the parser's conservative
+// return value: the input backend may successfully read a truncated file yet
+// leave required actions unbound. Also reject codes which can never trigger.
+namespace game {
+bool HasRequiredBindings(Input& input) {
+    auto valid = [](const Input::Binding& b) {
+        switch (b.source) {
+        case Input::Binding::Source::Key:
+            return b.code < (uint32_t)Input::KeyCount;
+        case Input::Binding::Source::Mouse:
+            return b.code < (uint32_t)MouseButton::Count;
+        case Input::Binding::Source::Gamepad:
+            return b.code != 0 && (b.code & (b.code - 1u)) == 0 &&
+                   (b.code & ~0xF3FFu) == 0;
+        case Input::Binding::Source::Axis:
+            return b.code < (uint32_t)Input::GamepadAxisCount &&
+                   b.threshold >= 0.0f && b.threshold <= 1.0f &&
+                   (b.direction > 0.0f || b.direction < 0.0f);
+        }
+        return false;
+    };
+    auto has = [&](const char* name, GameAction action) {
+        InputContext* context = input.GetContext(name);
+        if (!context) return false;
+        const auto& bindings = context->GetBindings(Aid(action));
+        for (const auto& binding : bindings) {
+            if (valid(binding)) return true;
+        }
+        return false;
+    };
+    const GameAction navigation[] = {
+        GameAction::MoveLeft, GameAction::MoveRight,
+        GameAction::MoveUp, GameAction::MoveDown,
+        GameAction::Confirm, GameAction::Cancel
+    };
+    for (GameAction action : navigation) {
+        if (!has("menu", action)) return false;
+    }
+    const GameAction gameplay[] = {
+        GameAction::MoveLeft, GameAction::MoveRight, GameAction::MoveUp,
+        GameAction::MoveDown, GameAction::Fire, GameAction::Cancel
+    };
+    for (GameAction action : gameplay) {
+        if (!has("gameplay", action)) return false;
+    }
+    return true;
+}
+} // namespace game
+
 void HuntersAndDucks::LoadConfig() {
     const DataStore defaults = game::MakeDefaultStore();
     m_config = defaults;
@@ -208,12 +280,69 @@ void HuntersAndDucks::ApplyConfigValues() {
     m_postFx = (PostFx)Clamp((int)m_config.GetInt32(cfg::kPostFx, (int32_t)d.postFx),
                              0, game::Text::kPostFxLabelCount - 1);
     m_effectsQuality = (EffectsQuality)Clamp((int)m_config.GetInt32(cfg::kEffectsQuality,
-                                                  (int32_t)d.effectsQuality), 0, 2);
+                                                  (int32_t)d.effectsQuality), 0, 3);
+    m_graphicsPreset = (GraphicsPreset)Clamp((int)m_config.GetInt32(cfg::kGraphicsPreset,
+                                                                     (int32_t)d.graphicsPreset), 0, 4);
+    m_shadowQuality = (ShadowQuality)Clamp((int)m_config.GetInt32(cfg::kShadowQuality,
+                                                                   (int32_t)d.shadowQuality), 0, 4);
+    m_reflectionQuality = (ReflectionQuality)Clamp((int)m_config.GetInt32(cfg::kReflectionQuality,
+                                                                         (int32_t)d.reflectionQuality), 0, 3);
+    m_fieldOfView = Clamp(m_config.GetFloat(cfg::kFieldOfView, d.fieldOfView),
+                          lim::kFieldOfViewMin, lim::kFieldOfViewMax);
+    m_exposure = Clamp(m_config.GetFloat(cfg::kExposure, d.exposure),
+                       lim::kExposureMin, lim::kExposureMax);
+    m_bloomIntensity = Clamp(m_config.GetFloat(cfg::kBloomIntensity, d.bloomIntensity),
+                             lim::kBloomMin, lim::kBloomMax);
+    m_vignette = Clamp(m_config.GetFloat(cfg::kVignette, d.vignette),
+                       lim::kVignetteMin, lim::kVignetteMax);
+    m_filmGrain = Clamp(m_config.GetFloat(cfg::kFilmGrain, d.filmGrain),
+                        lim::kFilmGrainMin, lim::kFilmGrainMax);
+    m_chromaticAberration = Clamp(m_config.GetFloat(cfg::kChromaticAberration,
+                                                     d.chromaticAberration),
+                                  lim::kChromaticMin, lim::kChromaticMax);
+    // Config v7 adds explicit AA mode, MSAA and SSAO. Old configs inherit the
+    // recommendation of their chosen preset; Custom keeps its legacy FXAA bit.
+    if (m_config.HasOwn(cfg::kAntiAliasing)) {
+        m_antiAliasing = (AntiAliasingMode)Clamp(
+            (int)m_config.GetInt32(cfg::kAntiAliasing, (int32_t)d.antiAliasing),
+            0, (int)AntiAliasingMode::Taa);
+    } else if (m_graphicsPreset == GraphicsPreset::Custom) {
+        m_antiAliasing = m_config.GetBool(cfg::kFxaa, true) ? AntiAliasingMode::Fxaa
+                                                            : AntiAliasingMode::Off;
+    } else {
+        m_antiAliasing = game::PresetAntiAliasing(m_graphicsPreset);
+    }
+    m_msaaSamples = game::PresetMsaaSamples(m_graphicsPreset);
+    if (m_config.HasOwn(cfg::kMsaaSamples)) {
+        const int requested = m_config.GetInt32(cfg::kMsaaSamples, d.msaaSamples);
+        m_msaaSamples = 1;
+        for (int i = 0; i < game::kMsaaSamplesOptionCount; ++i) {
+            if (game::kMsaaSamplesOptions[i] == requested) {
+                m_msaaSamples = requested;
+                break;
+            }
+        }
+    }
+    m_ssao = m_config.HasOwn(cfg::kSsao) ? m_config.GetBool(cfg::kSsao, d.ssao)
+                                         : (m_graphicsPreset == GraphicsPreset::Custom
+                                                ? false : game::PresetSsao(m_graphicsPreset));
+    m_tonemap = m_config.GetBool(cfg::kTonemap, d.tonemap);
 
     // Migrates the legacy boolean vibration key to the 0..3 intensity level.
     m_vibrationLevel = (int)m_config.GetInt32(cfg::kVibrationLevel,
         m_config.GetBool(cfg::kVibrationLegacy, true) ? d.vibrationLevel : 0);
     m_vibrationLevel = Clamp(m_vibrationLevel, 0, game::kVibrationLevelCount - 1);
+
+    // Audio mix (percentages, 0..100). Old configs simply pick up the defaults.
+    m_masterVolume = Clamp(m_config.GetFloat(cfg::kMasterVolume, d.masterVolume),
+                           lim::kVolumeMin, lim::kVolumeMax);
+    m_musicVolume = Clamp(m_config.GetFloat(cfg::kMusicVolume, d.musicVolume),
+                          lim::kVolumeMin, lim::kVolumeMax);
+    m_sfxVolume = Clamp(m_config.GetFloat(cfg::kSfxVolume, d.sfxVolume),
+                        lim::kVolumeMin, lim::kVolumeMax);
+    m_uiVolume = Clamp(m_config.GetFloat(cfg::kUiVolume, d.uiVolume),
+                       lim::kVolumeMin, lim::kVolumeMax);
+    m_muted = m_config.GetBool(cfg::kMuted, d.muted);
     m_highScore = (std::max)(0, (int)m_config.GetInt32(cfg::kHighScore, 0));
 }
 
@@ -237,8 +366,27 @@ void HuntersAndDucks::SaveConfig() {
     m_config.Set(cfg::kLowLatency,         m_lowLatency);
     m_config.Set(cfg::kPostFx,             (int32_t)m_postFx);
     m_config.Set(cfg::kEffectsQuality,     (int32_t)m_effectsQuality);
+    m_config.Set(cfg::kGraphicsPreset,     (int32_t)m_graphicsPreset);
+    m_config.Set(cfg::kShadowQuality,      (int32_t)m_shadowQuality);
+    m_config.Set(cfg::kReflectionQuality,  (int32_t)m_reflectionQuality);
+    m_config.Set(cfg::kFieldOfView,        m_fieldOfView);
+    m_config.Set(cfg::kExposure,           m_exposure);
+    m_config.Set(cfg::kBloomIntensity,     m_bloomIntensity);
+    m_config.Set(cfg::kVignette,           m_vignette);
+    m_config.Set(cfg::kFilmGrain,          m_filmGrain);
+    m_config.Set(cfg::kChromaticAberration, m_chromaticAberration);
+    m_config.Set(cfg::kAntiAliasing,       (int32_t)m_antiAliasing);
+    m_config.Set(cfg::kMsaaSamples,        m_msaaSamples);
+    m_config.Set(cfg::kSsao,               m_ssao);
+    m_config.Set(cfg::kFxaa,               m_antiAliasing == AntiAliasingMode::Fxaa);
+    m_config.Set(cfg::kTonemap,            m_tonemap);
     m_config.Set(cfg::kVibrationLevel,     (int32_t)m_vibrationLevel);
     m_config.Set(cfg::kVibrationLegacy,    m_vibrationLevel > 0); // legacy key
+    m_config.Set(cfg::kMasterVolume,       m_masterVolume);
+    m_config.Set(cfg::kMusicVolume,        m_musicVolume);
+    m_config.Set(cfg::kSfxVolume,          m_sfxVolume);
+    m_config.Set(cfg::kUiVolume,           m_uiVolume);
+    m_config.Set(cfg::kMuted,              m_muted);
     m_config.Set(cfg::kHighScore,          (int32_t)m_highScore);
     m_config.Set(cfg::kLastWave,           (int32_t)m_wave);
     m_config.Set(cfg::kMetaGame,           std::string("Hunters and Ducks"));
@@ -264,7 +412,26 @@ void HuntersAndDucks::ResetSettings(Input& input) {
     m_lowLatency = d.lowLatency;
     m_postFx = d.postFx;
     m_effectsQuality = d.effectsQuality;
+    m_graphicsPreset = d.graphicsPreset;
+    m_shadowQuality = d.shadowQuality;
+    m_reflectionQuality = d.reflectionQuality;
+    m_fieldOfView = d.fieldOfView;
+    m_exposure = d.exposure;
+    m_bloomIntensity = d.bloomIntensity;
+    m_vignette = d.vignette;
+    m_filmGrain = d.filmGrain;
+    m_chromaticAberration = d.chromaticAberration;
+    m_antiAliasing = d.antiAliasing;
+    m_msaaSamples = d.msaaSamples;
+    m_ssao = d.ssao;
+    m_tonemap = d.tonemap;
     m_vibrationLevel = d.vibrationLevel;
+    m_masterVolume = d.masterVolume;
+    m_musicVolume = d.musicVolume;
+    m_sfxVolume = d.sfxVolume;
+    m_uiVolume = d.uiVolume;
+    m_muted = d.muted;
+    ApplyAudioSettings();
     ApplyInputSettings(input);
     SetRelativeMouseMode(input, d.relativeMouse);
     m_engine->SetLowLatency(d.lowLatency);
@@ -313,6 +480,49 @@ void HuntersAndDucks::StopVibration(Input& input) {
     }
 }
 
+void HuntersAndDucks::ChangeScreen(Screen target) {
+    if (target == m_screen) return;
+    const Screen from = m_screen;
+    m_transitionFrom = from;
+    m_screen = target;
+
+    // Pausing and resuming use a gentler, quicker veil. Starting a hunt and
+    // leaving the briefing use the shorter two-panel curtain; every other
+    // page gets the full cinematic card-and-curtain treatment.
+    m_transitionStyle = TransitionStyle::Curtain;
+    m_transitionDuration = game::Timing::kScreenTransitionSeconds;
+    if ((from == Screen::Paused && target == Screen::Playing) ||
+        (from == Screen::Playing && target == Screen::Paused)) {
+        m_transitionStyle = TransitionStyle::Soft;
+        m_transitionDuration = game::Timing::kPauseTransitionSeconds;
+    } else if (target == Screen::Loading || from == Screen::Loading) {
+        m_transitionDuration = game::Timing::kLoadingTransitionSeconds;
+    }
+    m_transitionTimer = m_transitionDuration;
+    m_audioUiFocus = -1;
+    m_resetUiFocus = true;
+    if (target == Screen::Loading) m_loadingElapsed = 0.0f;
+    // Camera cuts between the orbit menu and first-person hunt invalidate TAA
+    // history; resetting here prevents a ghost of the previous composition.
+    if (m_engine) m_engine->GetRenderer().ResetTemporalHistory();
+    if (m_audio) {
+        // A pump queued just before pausing/ending/restarting belongs to the
+        // abandoned moment and must not sound over a different screen.
+        if (target != Screen::Playing) m_audio->CancelPending();
+        if (target == Screen::Victory) m_audio->PlayVictory();
+        else if (target == Screen::GameOver) m_audio->PlayGameOver();
+    }
+    if (target != Screen::Controls) {
+        m_capturingRebind = false;
+        m_controlsNotice = nullptr;
+        m_controlsNoticeTimer = 0.0f;
+    }
+    if (m_ui) {
+        m_ui->SetInputBlocked(true);
+        m_ui->ResetAnimations();
+    }
+}
+
 void HuntersAndDucks::EnsureUi(Renderer& renderer) {
     if (m_ui || !m_engine) return;
     ui::Theme theme;
@@ -335,35 +545,122 @@ void HuntersAndDucks::EnsureUi(Renderer& renderer) {
     m_ui = std::make_unique<ui::Ui>(m_engine->GetInput(), *m_canvas, theme);
 }
 
+// Applies one of the four game-style graphics presets. Individual controls
+// remain editable afterwards and switch the preset id to Custom in the UI.
+void HuntersAndDucks::ApplyGraphicsPreset() {
+    switch (m_graphicsPreset) {
+    case GraphicsPreset::Low:
+        m_effectsQuality = EffectsQuality::Performance;
+        m_shadowQuality = ShadowQuality::Low;
+        m_reflectionQuality = ReflectionQuality::Low;
+        m_postFx = PostFx::Low;
+        m_antiAliasing = game::PresetAntiAliasing(GraphicsPreset::Low);
+        m_msaaSamples = game::PresetMsaaSamples(GraphicsPreset::Low);
+        m_ssao = game::PresetSsao(GraphicsPreset::Low);
+        break;
+    case GraphicsPreset::Medium:
+        m_effectsQuality = EffectsQuality::Balanced;
+        m_shadowQuality = ShadowQuality::Medium;
+        m_reflectionQuality = ReflectionQuality::Medium;
+        m_postFx = PostFx::Medium;
+        m_antiAliasing = game::PresetAntiAliasing(GraphicsPreset::Medium);
+        m_msaaSamples = game::PresetMsaaSamples(GraphicsPreset::Medium);
+        m_ssao = game::PresetSsao(GraphicsPreset::Medium);
+        break;
+    case GraphicsPreset::High:
+        m_effectsQuality = EffectsQuality::High;
+        m_shadowQuality = ShadowQuality::High;
+        m_reflectionQuality = ReflectionQuality::High;
+        m_postFx = PostFx::High;
+        m_antiAliasing = game::PresetAntiAliasing(GraphicsPreset::High);
+        m_msaaSamples = game::PresetMsaaSamples(GraphicsPreset::High);
+        m_ssao = game::PresetSsao(GraphicsPreset::High);
+        break;
+    case GraphicsPreset::Ultra:
+        m_effectsQuality = EffectsQuality::Ultra;
+        m_shadowQuality = ShadowQuality::Ultra;
+        m_reflectionQuality = ReflectionQuality::High;
+        m_postFx = PostFx::Cinematic;
+        m_antiAliasing = game::PresetAntiAliasing(GraphicsPreset::Ultra);
+        m_msaaSamples = game::PresetMsaaSamples(GraphicsPreset::Ultra);
+        m_ssao = game::PresetSsao(GraphicsPreset::Ultra);
+        break;
+    case GraphicsPreset::Custom:
+    default:
+        return;
+    }
+    ApplyPostFxSettings(true);
+}
+
 // Golden-hour grade layered over the renderer presets. Keeping this mapping in
 // one method makes live config reloads and RESET DEFAULTS use the same path.
-void HuntersAndDucks::ApplyPostFxSettings() {
+void HuntersAndDucks::ApplyPostFxSettings(bool resetTuning) {
     if (!m_engine) return;
+    if (resetTuning) {
+        // Choosing a look restores its authored tuning. The individual sliders
+        // below can then refine that look without changing the preset id.
+        switch (m_postFx) {
+        case PostFx::Off:
+            m_exposure = 1.00f; m_bloomIntensity = 0.0f; m_vignette = 0.0f;
+            m_filmGrain = 0.0f; m_chromaticAberration = 0.0f; m_tonemap = false;
+            break;
+        case PostFx::Low:
+            m_exposure = 1.03f; m_bloomIntensity = 0.20f; m_vignette = 0.18f;
+            m_filmGrain = 0.003f; m_chromaticAberration = 0.0f; m_tonemap = true;
+            break;
+        case PostFx::Medium:
+            m_exposure = 1.07f; m_bloomIntensity = 0.31f; m_vignette = 0.25f;
+            m_filmGrain = 0.006f; m_chromaticAberration = 0.0f; m_tonemap = true;
+            break;
+        case PostFx::High:
+            m_exposure = 1.09f; m_bloomIntensity = 0.40f; m_vignette = 0.28f;
+            m_filmGrain = 0.009f; m_chromaticAberration = 0.0009f; m_tonemap = true;
+            break;
+        case PostFx::Cinematic:
+            m_exposure = 1.11f; m_bloomIntensity = 0.49f; m_vignette = 0.42f;
+            m_filmGrain = 0.019f; m_chromaticAberration = 0.0020f; m_tonemap = true;
+            break;
+        }
+    }
+
     m_engine->SetPostProcessPreset(game::ToRendererPreset(m_postFx));
     auto p = m_engine->GetRenderer().PostProcess();
     switch (m_postFx) {
     case PostFx::Off:
-        p.enabled = false;
+        p.enabled = false; p.bloomThreshold = 0.78f; p.bloomPasses = 1;
+        p.saturation = 1.00f; p.contrast = 1.00f;
         break;
     case PostFx::Low:
-        p.exposure = 1.03f; p.bloomIntensity = 0.20f; p.bloomPasses = 1;
-        p.vignette = 0.18f; p.saturation = 1.05f; p.contrast = 1.03f;
+        p.enabled = true; p.bloomThreshold = 0.78f; p.bloomPasses = 1;
+        p.saturation = 1.05f; p.contrast = 1.03f;
         break;
     case PostFx::Medium:
-        p.exposure = 1.07f; p.bloomThreshold = 0.76f; p.bloomIntensity = 0.31f;
-        p.bloomPasses = 1; p.vignette = 0.25f; p.saturation = 1.10f; p.contrast = 1.04f;
+        p.enabled = true; p.bloomThreshold = 0.76f; p.bloomPasses = 1;
+        p.saturation = 1.10f; p.contrast = 1.04f;
         break;
     case PostFx::High:
-        p.exposure = 1.09f; p.bloomThreshold = 0.72f; p.bloomIntensity = 0.40f;
-        p.bloomPasses = 2; p.vignette = 0.28f; p.saturation = 1.15f; p.contrast = 1.06f;
-        p.grain = 0.009f; p.chromaticAberration = 0.0009f;
+        p.enabled = true; p.bloomThreshold = 0.72f; p.bloomPasses = 2;
+        p.saturation = 1.15f; p.contrast = 1.06f;
         break;
     case PostFx::Cinematic:
-        p.exposure = 1.11f; p.bloomThreshold = 0.66f; p.bloomIntensity = 0.49f;
-        p.bloomPasses = 2; p.vignette = 0.42f; p.saturation = 1.20f; p.contrast = 1.09f;
-        p.grain = 0.019f; p.chromaticAberration = 0.0020f;
+        p.enabled = true; p.bloomThreshold = 0.66f; p.bloomPasses = 2;
+        p.saturation = 1.20f; p.contrast = 1.09f;
         break;
     }
+    p.exposure = m_exposure;
+    p.bloomIntensity = m_bloomIntensity;
+    p.vignette = m_vignette;
+    p.grain = m_filmGrain;
+    p.chromaticAberration = m_chromaticAberration;
+    p.fxaa = (m_antiAliasing == AntiAliasingMode::Fxaa);
+    p.taa = (m_antiAliasing == AntiAliasingMode::Taa);
+    p.msaaSamples = m_msaaSamples;
+    p.ssao = m_ssao;
+    // FXAA, TAA and SSAO live in the post chain, so keep that chain alive even
+    // when the player disables bloom/grade; MSAA also has a neutral resolve path.
+    p.enabled = (m_postFx != PostFx::Off) ||
+                (m_antiAliasing != AntiAliasingMode::Off) || m_ssao;
+    p.tonemap = m_tonemap && (m_postFx != PostFx::Off);
     m_engine->SetPostProcess(p);
 }
 

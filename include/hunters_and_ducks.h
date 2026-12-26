@@ -5,6 +5,7 @@
 #include "lightfeather_data.h"
 #include "lightfeather_ui.h"
 #include "profiler.h"
+#include "game_audio.h"
 #include <memory>
 #include <random>
 #include <string>
@@ -59,6 +60,8 @@ struct Duck {
     float glide = 0.0f;
     float flapAmp = 0.82f;
     float bankTarget = 0.0f;
+    float quackTimer = 0.0f;   // seconds until the next call
+    float quackPitch = 1.0f;   // per-bird voice
 };
 
 struct ScorePopup {
@@ -73,6 +76,8 @@ namespace game {
 // Defined in src/game_config.cpp, used by the Controls screen.
 void SetupBindings(lightfeather::Input& input);
 const char* BindingLabel(const lightfeather::Input::Binding& binding);
+// True when both input contexts contain the actions required to play safely.
+bool HasRequiredBindings(lightfeather::Input& input);
 // Shared terrain queries (defined in src/game_scene.cpp).
 float TerrainHeight(float x, float z);
 bool IsOverWater(float x, float z);
@@ -99,7 +104,8 @@ private:
     void SaveConfig();
     void RequestConfigSave();
     void ApplyConfigValues();
-    void ApplyPostFxSettings();
+    void ApplyPostFxSettings(bool resetTuning = false);
+    void ApplyGraphicsPreset();
     void ApplyEffectsQuality(lightfeather::Renderer& renderer);
     void LoadArtAssets(lightfeather::Renderer& renderer);
     void ResetSettings(lightfeather::Input& input);
@@ -108,7 +114,12 @@ private:
     void ApplyRelativeMouse(lightfeather::Input& input);
     void SyncInputContext(lightfeather::Input& input);
     void StopVibration(lightfeather::Input& input);
+    void ChangeScreen(Screen target);
     void EnsureUi(lightfeather::Renderer& renderer);
+    void ApplyAudioSettings();
+    void UpdateAudio(float dt);
+    void UiSound(game::UiSound sound);
+    void TrackUiFocus();
 
     // --- Simulation (game_simulation.cpp) ---
     void Reset();
@@ -132,13 +143,17 @@ private:
     // --- 3D scene (game_scene.cpp) ---
     void BuildSceneMeshes(lightfeather::Renderer& renderer);
     int ParticleBudget() const;
+    int ShadowResolution() const;
     void RenderScene3D(lightfeather::Renderer& renderer);
+    void SceneCamera(lightfeather::Vec3& eye, lightfeather::Vec3& forward) const;
     lightfeather::Vec3 AimDirection() const;
     lightfeather::Mat4 CameraWorldMatrix() const;
     lightfeather::Mat4 GunLocalMatrix() const;
     lightfeather::Mat4 GunWorldMatrix() const;
 
     // --- Presentation (game_ui.cpp) ---
+    void RenderScreen(lightfeather::Renderer& renderer, Screen screen);
+    void RenderScreenTransition(lightfeather::Renderer& renderer);
     void RenderHUD(lightfeather::Renderer& renderer);
     void RenderCrosshair(lightfeather::Renderer& renderer);
     void RenderHitMarker(lightfeather::Renderer& renderer);
@@ -147,6 +162,7 @@ private:
     void RenderProfiler(lightfeather::Renderer& renderer);
     void RenderSplash(lightfeather::Renderer& renderer);
     void RenderMenu(lightfeather::Renderer& renderer);
+    void RenderLoading(lightfeather::Renderer& renderer);
     void RenderSettings(lightfeather::Renderer& renderer);
     void RenderControls(lightfeather::Renderer& renderer);
     void RenderPause(lightfeather::Renderer& renderer);
@@ -177,7 +193,15 @@ private:
 
     int m_width = 960;
     int m_height = 720;
+    enum class TransitionStyle : uint8_t { Curtain = 0, Soft = 1 };
+
     Screen m_screen = Screen::Splash;
+    Screen m_transitionFrom = Screen::Splash;
+    TransitionStyle m_transitionStyle = TransitionStyle::Curtain;
+    float m_transitionTimer = 0.0f;
+    float m_transitionDuration = game::Timing::kScreenTransitionSeconds;
+    bool m_resetUiFocus = false;
+    float m_loadingElapsed = 0.0f;
 
     // World / entities
     std::vector<Duck> m_ducks;
@@ -227,6 +251,10 @@ private:
     lightfeather::Renderer::MeshId m_terrainMesh = lightfeather::Renderer::InvalidMesh;
     lightfeather::Renderer::MeshId m_waterMesh = lightfeather::Renderer::InvalidMesh;
     lightfeather::Renderer::MeshId m_plantsMesh = lightfeather::Renderer::InvalidMesh;
+    lightfeather::Renderer::MeshId m_plantsMeshLight = lightfeather::Renderer::InvalidMesh;
+    lightfeather::Renderer::MeshId m_plantsMeshUltra = lightfeather::Renderer::InvalidMesh;
+    lightfeather::Renderer::MeshId m_lanternMesh = lightfeather::Renderer::InvalidMesh;
+    lightfeather::Renderer::MeshId m_lanternGlassMesh = lightfeather::Renderer::InvalidMesh;
     lightfeather::Renderer::MeshId m_dockMesh = lightfeather::Renderer::InvalidMesh;
     lightfeather::Renderer::MeshId m_cloudsMesh = lightfeather::Renderer::InvalidMesh;
     lightfeather::Renderer::MeshId m_backdropMesh = lightfeather::Renderer::InvalidMesh;
@@ -252,6 +280,9 @@ private:
     int m_settingsTab = 0; // index into game::kSettingsTabs
     lightfeather::Input::ActionId m_rebindAction = 0;
     bool m_capturingRebind = false;
+    float m_rebindOpenTime = 0.0f;
+    const char* m_controlsNotice = nullptr;
+    float m_controlsNoticeTimer = 0.0f;
     Difficulty m_difficulty = game::kDefaultSettings.difficulty;
     float m_mouseSensitivity = game::kDefaultSettings.mouseSensitivity;
     float m_gamepadDeadZone = game::kDefaultSettings.gamepadDeadZone;
@@ -262,9 +293,29 @@ private:
     bool m_vsync = game::kDefaultSettings.vsync;
     PostFx m_postFx = game::kDefaultSettings.postFx;
     EffectsQuality m_effectsQuality = game::kDefaultSettings.effectsQuality;
+    GraphicsPreset m_graphicsPreset = game::kDefaultSettings.graphicsPreset;
+    ShadowQuality m_shadowQuality = game::kDefaultSettings.shadowQuality;
+    ReflectionQuality m_reflectionQuality = game::kDefaultSettings.reflectionQuality;
+    float m_fieldOfView = game::kDefaultSettings.fieldOfView;
+    float m_exposure = game::kDefaultSettings.exposure;
+    float m_bloomIntensity = game::kDefaultSettings.bloomIntensity;
+    float m_vignette = game::kDefaultSettings.vignette;
+    float m_filmGrain = game::kDefaultSettings.filmGrain;
+    float m_chromaticAberration = game::kDefaultSettings.chromaticAberration;
+    AntiAliasingMode m_antiAliasing = game::kDefaultSettings.antiAliasing;
+    int m_msaaSamples = game::kDefaultSettings.msaaSamples;
+    bool m_ssao = game::kDefaultSettings.ssao;
+    bool m_tonemap = game::kDefaultSettings.tonemap;
     bool m_showHud = game::kDefaultSettings.showHud;
     int m_vibrationLevel = game::kDefaultSettings.vibrationLevel;
     bool m_relativeMouse = game::kDefaultSettings.relativeMouse;
+    float m_masterVolume = game::kDefaultSettings.masterVolume;
+    float m_musicVolume = game::kDefaultSettings.musicVolume;
+    float m_sfxVolume = game::kDefaultSettings.sfxVolume;
+    float m_uiVolume = game::kDefaultSettings.uiVolume;
+    bool m_muted = game::kDefaultSettings.muted;
+    int m_audioUiFocus = -1;
+    std::unique_ptr<game::GameAudio> m_audio;
     float m_vibrationTimer = 0.0f;
     bool m_vibrationActive = false;
     float m_endScreenTimer = game::Timing::kEndScreenLockoutSeconds;

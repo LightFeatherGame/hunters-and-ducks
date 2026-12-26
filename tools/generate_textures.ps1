@@ -12,9 +12,10 @@ New-Item -ItemType Directory -Force -Path $previewDir | Out-Null
 function C([int]$r,[int]$g,[int]$b,[int]$a=255) {
     return [System.Drawing.Color]::FromArgb($a,$r,$g,$b)
 }
-function New-Canvas([int]$w,[int]$h) {
-    $bmp = New-Object System.Drawing.Bitmap($w,$h,[System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+function New-Canvas([int]$w,[int]$h,[double]$scale=1.0) {
+    $bmp = New-Object System.Drawing.Bitmap([int]($w*$scale),[int]($h*$scale),[System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.ScaleTransform([single]$scale,[single]$scale)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
@@ -57,21 +58,27 @@ function Line([System.Drawing.Graphics]$g,[System.Drawing.Pen]$pen,[float]$x0,[f
 # ---------------------------------------------------------------------------
 # 1. ui_paper.tga - warm archival paper tooth (tiled by stretching under glass)
 # ---------------------------------------------------------------------------
-$c = New-Canvas 512 512
+$c = New-Canvas 1024 1024
 $g=$c.Graphics; $bmp=$c.Bitmap
 $rng = New-Object System.Random(19870412)
-for($y=0;$y -lt 512;$y++) {
-    for($x=0;$x -lt 512;$x++) {
+# LockBits keeps the 1-megapixel tooth pattern fast to regenerate.
+$rect = New-Object System.Drawing.Rectangle(0,0,1024,1024)
+$data = $bmp.LockBits($rect,[System.Drawing.Imaging.ImageLockMode]::WriteOnly,[System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+$row = New-Object byte[] $data.Stride
+for($y=0;$y -lt 1024;$y++) {
+    for($x=0;$x -lt 1024;$x++) {
         $n = ($rng.Next(0,63)-31)*0.42
-        $fiber = 9*[Math]::Sin($x*0.061 + $y*0.017) + 7*[Math]::Sin($y*0.073 - $x*0.021)
+        $fiber = 9*[Math]::Sin($x*0.0305 + $y*0.0085) + 7*[Math]::Sin($y*0.0365 - $x*0.0105)
         $v=[int]([Math]::Max(0,[Math]::Min(255, 201+$n+$fiber)))
         $a=[int]([Math]::Max(0,[Math]::Min(72, 25+$n*0.65+$fiber*0.4)))
-        $bmp.SetPixel($x,$y,(C $v ($v-7) ($v-22) $a))
+        $o=$x*4; $row[$o]=[byte][int]([Math]::Max(0,[Math]::Min(255,$v-22))); $row[$o+1]=[byte][int]([Math]::Max(0,[Math]::Min(255,$v-7))); $row[$o+2]=[byte]$v; $row[$o+3]=[byte]$a
     }
+    [System.Runtime.InteropServices.Marshal]::Copy($row,0,[IntPtr]($data.Scan0.ToInt64()+$y*$data.Stride),$data.Stride)
 }
-# Fine pressed fibers.
-for($i=0;$i -lt 180;$i++) {
-    $x=$rng.Next(0,512); $y=$rng.Next(0,512); $len=$rng.Next(6,24); $ang=$rng.NextDouble()*3.14
+$bmp.UnlockBits($data)
+# Fine pressed fibers baked at the final texture resolution.
+for($i=0;$i -lt 520;$i++) {
+    $x=$rng.Next(0,1024); $y=$rng.Next(0,1024); $len=$rng.Next(9,36); $ang=$rng.NextDouble()*3.14
     $pen=New-Object System.Drawing.Pen((C 238 222 188 28),0.7)
     Line $g $pen $x $y ($x+[Math]::Cos($ang)*$len) ($y+[Math]::Sin($ang)*$len)
     $pen.Dispose()
@@ -81,24 +88,29 @@ $g.Dispose(); Save-Tga $bmp 'ui_paper'; $bmp.Dispose()
 # ---------------------------------------------------------------------------
 # 2. ui_vignette.tga - deep fjord vignette for every screen
 # ---------------------------------------------------------------------------
-$c = New-Canvas 512 512; $bmp=$c.Bitmap
-for($y=0;$y -lt 512;$y++) {
-    for($x=0;$x -lt 512;$x++) {
-        $dx=($x+0.5)/512*2-1; $dy=($y+0.5)/512*2-1
+$c = New-Canvas 1024 1024; $bmp=$c.Bitmap
+$rect = New-Object System.Drawing.Rectangle(0,0,1024,1024)
+$data = $bmp.LockBits($rect,[System.Drawing.Imaging.ImageLockMode]::WriteOnly,[System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+$row = New-Object byte[] $data.Stride
+for($y=0;$y -lt 1024;$y++) {
+    for($x=0;$x -lt 1024;$x++) {
+        $dx=($x+0.5)/1024*2-1; $dy=($y+0.5)/1024*2-1
         $d=[Math]::Sqrt($dx*$dx+$dy*$dy)
         $t=[Math]::Max(0,[Math]::Min(1,($d-0.18)/1.08))
         $t=$t*$t*(3-2*$t)
         $grain=($rng.Next(0,9)-4)
         $a=[int]([Math]::Max(0,[Math]::Min(170,$t*132+$grain*$t)))
-        $bmp.SetPixel($x,$y,(C 2 12 16 $a))
+        $o=$x*4; $row[$o]=16; $row[$o+1]=12; $row[$o+2]=2; $row[$o+3]=[byte]$a
     }
+    [System.Runtime.InteropServices.Marshal]::Copy($row,0,[IntPtr]($data.Scan0.ToInt64()+$y*$data.Stride),$data.Stride)
 }
+$bmp.UnlockBits($data)
 $c.Graphics.Dispose(); Save-Tga $bmp 'ui_vignette'; $bmp.Dispose()
 
 # ---------------------------------------------------------------------------
 # 3. ui_compass.tga - brass field compass
 # ---------------------------------------------------------------------------
-$c = New-Canvas 256 256; $g=$c.Graphics; $bmp=$c.Bitmap
+$c = New-Canvas 256 256 2.0; $g=$c.Graphics; $bmp=$c.Bitmap
 $gold=C 237 184 91 255; $gold2=C 150 99 43 255; $ink=C 13 40 41 255; $ivory=C 250 235 199 255
 $b=New-Object System.Drawing.SolidBrush((C 13 37 39 210)); $g.FillEllipse($b,20,20,216,216); $b.Dispose()
 foreach($rr in @(@(118,4,$gold),@(108,2,$gold2),@(92,1,(C 237 184 91 105)),@(70,1,(C 237 184 91 60)))) {
@@ -134,7 +146,7 @@ $font.Dispose(); $sf.Dispose(); $g.Dispose(); Save-Tga $bmp 'ui_compass'; $bmp.D
 # ---------------------------------------------------------------------------
 # 4. ui_shell.tga - glossy red 12-gauge cartridge for HUD
 # ---------------------------------------------------------------------------
-$c = New-Canvas 128 256; $g=$c.Graphics; $bmp=$c.Bitmap
+$c = New-Canvas 128 256 2.0; $g=$c.Graphics; $bmp=$c.Bitmap
 $hull=New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Rectangle(24,28,80,178)),(C 156 26 19 255),(C 35 15 17 255),0)
 $blend=New-Object System.Drawing.Drawing2D.ColorBlend(4); $blend.Colors=@((C 38 12 15 255),(C 163 29 19 255),(C 104 18 17 255),(C 38 13 16 255)); $blend.Positions=@(0,0.33,0.66,1.0); $hull.InterpolationColors=$blend
 $path=New-Object System.Drawing.Drawing2D.GraphicsPath
@@ -157,7 +169,7 @@ $g.Dispose(); Save-Tga $bmp 'ui_shell'; $bmp.Dispose()
 # ---------------------------------------------------------------------------
 # 5. ui_feather.tga - long golden pheasant feather ornament
 # ---------------------------------------------------------------------------
-$c = New-Canvas 384 192; $g=$c.Graphics; $bmp=$c.Bitmap
+$c = New-Canvas 384 192 2.0; $g=$c.Graphics; $bmp=$c.Bitmap
 $vane=New-Object System.Drawing.Drawing2D.GraphicsPath
 $vane.StartFigure(); $vane.AddBezier(24,158,88,64,208,12,354,48)
 $vane.AddBezier(354,48,312,66,265,96,232,121)
@@ -180,7 +192,7 @@ $g.Dispose(); Save-Tga $bmp 'ui_feather'; $bmp.Dispose()
 # ---------------------------------------------------------------------------
 # 6. ui_emblem.tga - painted Silver Lake field-club medallion
 # ---------------------------------------------------------------------------
-$c = New-Canvas 640 640; $g=$c.Graphics; $bmp=$c.Bitmap
+$c = New-Canvas 640 640 2.0; $g=$c.Graphics; $bmp=$c.Bitmap
 $cx=320; $cy=320
 # Outer brass rim and forest-green enamel rings.
 $br=New-Object System.Drawing.SolidBrush((C 12 35 35 255)); $g.FillEllipse($br,22,22,596,596); $br.Dispose()

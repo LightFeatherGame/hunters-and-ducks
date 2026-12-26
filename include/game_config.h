@@ -18,6 +18,7 @@ enum class Screen {
     Menu,
     Settings,
     Controls,
+    Loading,
     Playing,
     Paused,
     GameOver,
@@ -38,11 +39,45 @@ enum class PostFx {
     Cinematic = 4
 };
 
-// Performance-oriented effects budget (shadow resolution + particle budget).
+// World detail budget (flora density + particle budget). Shadows are tuned
+// independently so players can match both the GPU and their taste.
 enum class EffectsQuality {
     Performance = 0,
     Balanced = 1,
-    High = 2
+    High = 2,
+    Ultra = 3
+};
+
+enum class ShadowQuality {
+    Off = 0,
+    Low = 1,
+    Medium = 2,
+    High = 3,
+    Ultra = 4
+};
+
+enum class ReflectionQuality {
+    Off = 0,
+    Low = 1,
+    Medium = 2,
+    High = 3
+};
+
+// Overall graphics preset. Manual edits switch the preset to Custom.
+enum class GraphicsPreset {
+    Low = 0,
+    Medium = 1,
+    High = 2,
+    Ultra = 3,
+    Custom = 4
+};
+
+// Post-process anti-aliasing chain. Hardware MSAA is configured independently
+// below, so TAA and MSAA can be combined for moving-edge and geometric coverage.
+enum class AntiAliasingMode {
+    Off = 0,
+    Fxaa = 1,
+    Taa = 2
 };
 
 enum class GameAction : lightfeather::Input::ActionId {
@@ -59,7 +94,7 @@ enum class GameAction : lightfeather::Input::ActionId {
 namespace game {
 
 // Release version of Hunters and Ducks (SemVer).
-constexpr const char* kGameVersion = "1.6.0";
+constexpr const char* kGameVersion = "1.10.0";
 
 constexpr auto Aid(GameAction action) -> lightfeather::Input::ActionId {
     return (lightfeather::Input::ActionId)action;
@@ -96,6 +131,25 @@ namespace ConfigKey {
     constexpr const char* kMetaVersion        = "meta.configVersion";
     constexpr const char* kPostFx             = "settings.postFx";
     constexpr const char* kEffectsQuality     = "settings.effectsQuality";
+    constexpr const char* kGraphicsPreset     = "settings.graphicsPreset";
+    constexpr const char* kShadowQuality      = "settings.shadowQuality";
+    constexpr const char* kReflectionQuality  = "settings.reflectionQuality";
+    constexpr const char* kFieldOfView        = "settings.fieldOfView";
+    constexpr const char* kExposure           = "settings.exposure";
+    constexpr const char* kBloomIntensity     = "settings.bloomIntensity";
+    constexpr const char* kVignette           = "settings.vignette";
+    constexpr const char* kFilmGrain          = "settings.filmGrain";
+    constexpr const char* kChromaticAberration = "settings.chromaticAberration";
+    constexpr const char* kAntiAliasing       = "settings.antiAliasing";
+    constexpr const char* kMsaaSamples        = "settings.msaaSamples";
+    constexpr const char* kSsao               = "settings.ssao";
+    constexpr const char* kFxaa               = "settings.fxaa"; // legacy v6 mirror
+    constexpr const char* kTonemap            = "settings.tonemap";
+    constexpr const char* kMasterVolume       = "settings.masterVolume";
+    constexpr const char* kMusicVolume        = "settings.musicVolume";
+    constexpr const char* kSfxVolume          = "settings.sfxVolume";
+    constexpr const char* kUiVolume           = "settings.uiVolume";
+    constexpr const char* kMuted              = "settings.muted";
 }
 
 // Maps the persisted post-FX level to the renderer preset (single source of truth).
@@ -117,7 +171,23 @@ namespace ConfigLimit {
     constexpr float kDeadZoneMax         = 0.5f;
     constexpr float kStickSensitivityMin = 0.5f;
     constexpr float kStickSensitivityMax = 2.0f;
-    constexpr int32_t kConfigVersion     = 1;
+    constexpr float kFieldOfViewMin      = 55.0f;
+    constexpr float kFieldOfViewMax      = 90.0f;
+    constexpr float kFieldOfViewStep     = 1.0f;
+    constexpr float kExposureMin         = 0.75f;
+    constexpr float kExposureMax         = 1.45f;
+    constexpr float kBloomMin            = 0.0f;
+    constexpr float kBloomMax            = 1.0f;
+    constexpr float kVignetteMin         = 0.0f;
+    constexpr float kVignetteMax         = 0.70f;
+    constexpr float kFilmGrainMin        = 0.0f;
+    constexpr float kFilmGrainMax        = 0.060f;
+    constexpr float kChromaticMin        = 0.0f;
+    constexpr float kChromaticMax        = 0.006f;
+    constexpr float kVolumeMin           = 0.0f;
+    constexpr float kVolumeMax           = 100.0f;
+    constexpr float kVolumeStep          = 5.0f;
+    constexpr int32_t kConfigVersion     = 7;
 }
 
 // Defaults used both on first launch and by "RESET DEFAULTS".
@@ -134,7 +204,25 @@ struct SettingsDefaults {
     bool relativeMouse            = true; // pointer lock for first-person aiming
     PostFx postFx                 = PostFx::High;
     EffectsQuality effectsQuality = EffectsQuality::High;
+    GraphicsPreset graphicsPreset = GraphicsPreset::High;
+    ShadowQuality shadowQuality   = ShadowQuality::High;
+    ReflectionQuality reflectionQuality = ReflectionQuality::High;
+    float fieldOfView             = 60.0f;
+    float exposure                = 1.09f;
+    float bloomIntensity          = 0.40f;
+    float vignette                = 0.28f;
+    float filmGrain               = 0.009f;
+    float chromaticAberration     = 0.0009f;
+    AntiAliasingMode antiAliasing = AntiAliasingMode::Taa;
+    int msaaSamples               = 4; // 1 (off), 2, 4 or 8
+    bool ssao                     = true;
+    bool tonemap                  = true;
     int vibrationLevel            = 2;    // see kVibrationLevels
+    float masterVolume            = 80.0f; // percent, 0..100
+    float musicVolume             = 70.0f; // ambience and stingers
+    float sfxVolume               = 90.0f; // weapon, impacts, ducks
+    float uiVolume                = 60.0f; // interface ticks and chimes
+    bool muted                    = false;
 };
 constexpr SettingsDefaults kDefaultSettings{};
 
@@ -179,8 +267,36 @@ inline const DifficultyPreset& Preset(Difficulty difficulty) {
 constexpr const char* kDifficultyLabels[] = { "EASY", "NORMAL", "HARD" };
 constexpr const char* kMouseModeLabels[]  = { "LOCKED", "CURSOR" };
 constexpr const char* kVibrationLabels[]  = { "OFF", "LOW", "MED", "HIGH" };
-constexpr const char* kSettingsTabs[]     = { "DISPLAY", "INPUT", "GAMEPAD" };
-constexpr const char* kEffectsQualityLabels[] = { "PERFORMANCE", "BALANCED", "HIGH" };
+constexpr const char* kSettingsTabs[]     = { "DISPLAY", "GRAPHICS", "INPUT", "GAMEPAD", "AUDIO" };
+constexpr const char* kEffectsQualityLabels[] = { "LOW", "MEDIUM", "HIGH", "ULTRA" };
+constexpr const char* kShadowQualityLabels[] = { "OFF", "LOW", "MEDIUM", "HIGH", "ULTRA" };
+constexpr const char* kReflectionQualityLabels[] = { "OFF", "LOW", "MEDIUM", "HIGH" };
+constexpr const char* kGraphicsPresetLabels[] = { "LOW", "MEDIUM", "HIGH", "ULTRA", "CUSTOM" };
+constexpr const char* kAntiAliasingLabels[] = { "OFF", "FXAA", "TAA" };
+constexpr const char* kMsaaSamplesLabels[] = { "OFF", "2X", "4X", "8X" };
+constexpr int kMsaaSamplesOptions[] = { 1, 2, 4, 8 };
+constexpr int kMsaaSamplesOptionCount = 4;
+
+// Preset recommendations shared by preset switching and v6 config migration.
+inline AntiAliasingMode PresetAntiAliasing(GraphicsPreset preset) {
+    switch (preset) {
+    case GraphicsPreset::Medium: return AntiAliasingMode::Fxaa;
+    case GraphicsPreset::High:
+    case GraphicsPreset::Ultra:  return AntiAliasingMode::Taa;
+    default:                     return AntiAliasingMode::Off;
+    }
+}
+inline int PresetMsaaSamples(GraphicsPreset preset) {
+    switch (preset) {
+    case GraphicsPreset::Medium: return 2;
+    case GraphicsPreset::High:   return 4;
+    case GraphicsPreset::Ultra:  return 8;
+    default:                     return 1;
+    }
+}
+inline bool PresetSsao(GraphicsPreset preset) {
+    return preset == GraphicsPreset::High || preset == GraphicsPreset::Ultra;
+}
 
 // --- Duck species (table-driven) ------------------------------
 struct DuckType {
@@ -329,7 +445,7 @@ namespace Timing {
     constexpr float kMaxDeltaSeconds          = 0.05f;
     constexpr float kConfigPollSeconds        = 3.0f;
     constexpr float kConfigSaveDebounceSeconds = 0.25f;
-    constexpr float kSplashSeconds            = 4.0f;
+    constexpr float kSplashSeconds            = 4.6f;
     constexpr float kEndScreenLockoutSeconds  = 0.4f;
     constexpr float kVibrationPulseSeconds    = 0.18f;
     constexpr float kPlayHintSeconds          = 5.0f;
@@ -345,6 +461,17 @@ namespace Timing {
     constexpr float kSplashPromptBlinkPeriod  = 1.0f;
     constexpr float kSplashPromptVisiblePart  = 0.70f;
     constexpr float kTitlePulseSpeed          = 2.4f;
+
+    // Interface transitions. The full-screen curtain closes over the
+    // outgoing page, holds a destination card, then reveals the new page.
+    constexpr float kScreenTransitionSeconds  = 0.88f;
+    constexpr float kLoadingTransitionSeconds = 0.66f;
+    constexpr float kPauseTransitionSeconds   = 0.44f;
+    // Dedicated hunt briefing shown before gameplay becomes interactive.
+    constexpr float kLoadingSeconds            = 3.20f;
+    constexpr float kLoadingTipSwitch          = 1.05f;
+    constexpr float kRebindOpenSeconds         = 0.20f;
+    constexpr float kControlsNoticeSeconds     = 1.80f;
 }
 
 // --- Input thresholds & control rows --------------------------
@@ -626,6 +753,8 @@ namespace Text {
     constexpr const char* kCategoryLabel     = "CATEGORY";
     constexpr const char* kCurrentSetup     = "CURRENT SETUP";
     constexpr const char* kControls          = "CONTROLS";
+    constexpr const char* kControlsSubtitle  = "KEYBOARD  /  MOUSE  /  GAMEPAD";
+    constexpr const char* kControlsBlurb     = "SELECT AN ACTION, THEN PRESS THE INPUT YOU WANT TO USE";
     constexpr const char* kPaused            = "PAUSED";
     constexpr const char* kGameOver          = "HUNT OVER";
     constexpr const char* kVictory           = "HUNT COMPLETE";
@@ -646,8 +775,13 @@ namespace Text {
     constexpr const char* kSettingsHint      = "ARROWS / WASD NAVIGATE   ENTER CHANGE   ESC BACK";
     constexpr const char* kControlsHint      = "ENTER TO REBIND   ESC BACK";
     constexpr const char* kBindingsSavedHint = "BINDINGS SAVED TO LIGHTFEATHER INPUT CFG";
+    constexpr const char* kRebindTitle       = "REBIND INPUT";
     constexpr const char* kRebindPrompt1     = "PRESS A KEY, MOUSE BUTTON OR PAD";
-    constexpr const char* kRebindPrompt2     = "ESC TO CANCEL";
+    constexpr const char* kRebindPrompt2     = "ESC / B TO CANCEL";
+    constexpr const char* kResetKeysNotice   = "DEFAULT KEYS RESTORED";
+    constexpr const char* kBindingSavedNotice = "BINDING SAVED";
+    constexpr const char* kRebindCancelledNotice = "REBIND CANCELLED";
+    constexpr const char* kRebindConflictNotice = "INPUT ALREADY IN USE";
     constexpr const char* kNoBinding         = "NONE";
 
     // HUD
@@ -679,6 +813,34 @@ namespace Text {
     constexpr const char* kMenuLoadout      = "MALLARD  100   /   TEAL  150   /   GOLDEN  300";
     constexpr const char* kSplashCornerLeft  = "NORTH SHORE  /  42.8 N";
     constexpr const char* kSplashCornerRight = "OPENING DAY  /  18:42";
+
+    // Loading-briefing screen and cinematic curtain cards
+    constexpr const char* kLoadingEyebrow    = "FIELD CLUB  /  DEPARTURE CHECK";
+    constexpr const char* kLoadingTitle      = "Preparing the hunt.";
+    constexpr const char* kLoadingReady      = "The dock is ready.";
+    constexpr const char* kLoadingDetail     = "YOUR BOAT IS TIED. THE DECOYS ARE SET.";
+    constexpr const char* kLoadingFooter     = "ESC RETURNS AFTER DEPARTURE   /   ENTER CONFIRMS";
+    constexpr const char* kLoadingSteps[]    = {
+        "PREPARING THE LAKE",
+        "CALLING THE FLOCK",
+        "CHECKING THE FIELD KIT"
+    };
+    constexpr const char* kLoadingTips[]     = {
+        "Lead the bird. Aim ahead of its bill and let the pattern meet it.",
+        "Teal turn faster than mallards. Let them cross before you fire.",
+        "A golden drake is worth 300. Keep one shell for the highest bird."
+    };
+    constexpr int kLoadingTipCount           = 3;
+    constexpr const char* kCurtainEyebrow    = "SILVER LAKE  /  FIELD CLUB";
+    constexpr const char* kCurtainHint       = "PRIVATE WATERS  /  EST. 1987";
+    constexpr const char* kCurtainSubMenu    = "YOUR PLACE ON THE DOCK IS WAITING";
+    constexpr const char* kCurtainSubSettings = "SHAPE THE EVENING TO YOUR LIKING";
+    constexpr const char* kCurtainSubControls = "ONE CLEAN INPUT. ONE CLEAN SHOT.";
+    constexpr const char* kCurtainSubLoading = "THE LAKE IS CALLING";
+    constexpr const char* kCurtainSubPlaying = "STEADY AIM. PATIENT TRIGGER.";
+    constexpr const char* kCurtainSubPaused  = "THE WATER WILL WAIT";
+    constexpr const char* kCurtainSubGameOver = "THE LAKE KEEPS THE SCORE";
+    constexpr const char* kCurtainSubVictory = "ANOTHER PERFECT EVENING";
     constexpr const char* kWaveCounterFmt    = "%d / %d";
     constexpr const char* kBagCounterFmt     = "%d / %d";
     constexpr const char* kPopupScoreFmt     = "+%d";
@@ -695,8 +857,28 @@ namespace Text {
     constexpr const char* kStickSensLabel    = "STICK SENSITIVITY";
     constexpr const char* kInvertStickLabel  = "INVERT STICK Y";
     constexpr const char* kVibrationLabel    = "VIBRATION";
+    constexpr const char* kMasterVolumeLabel = "MASTER VOLUME";
+    constexpr const char* kMusicVolumeLabel  = "MUSIC & AMBIENCE";
+    constexpr const char* kSfxVolumeLabel    = "SOUND EFFECTS";
+    constexpr const char* kUiVolumeLabel     = "INTERFACE";
+    constexpr const char* kMuteLabel         = "MUTE ALL";
     constexpr const char* kPostFxLabel       = "POST FX";
-    constexpr const char* kQualityLabel      = "EFFECTS QUALITY";
+    constexpr const char* kQualityLabel      = "WORLD DETAIL";
+    constexpr const char* kGraphicsPresetLabel = "GRAPHICS PRESET";
+    constexpr const char* kShadowQualityLabel = "SHADOWS";
+    constexpr const char* kReflectionQualityLabel = "REFLECTIONS";
+    constexpr const char* kAntiAliasingLabel = "ANTI-ALIASING";
+    constexpr const char* kMsaaLabel         = "MSAA";
+    constexpr const char* kSsaoLabel         = "SSAO";
+    constexpr const char* kPostProcessingLabel = "POST-PROCESSING";
+    constexpr const char* kFovLabel          = "FIELD OF VIEW";
+    constexpr const char* kExposureLabel     = "EXPOSURE";
+    constexpr const char* kBloomLabel        = "BLOOM";
+    constexpr const char* kVignetteLabel     = "VIGNETTE";
+    constexpr const char* kFilmGrainLabel    = "FILM GRAIN (x0.001)";
+    constexpr const char* kChromaticLabel    = "CHROMATIC FRINGING (x0.001)";
+    constexpr const char* kFxaaLabel         = "FXAA ANTIALIASING";
+    constexpr const char* kTonemapLabel      = "ACES TONEMAP";
     constexpr const char* kPostFxLabels[]    = { "OFF", "LOW", "MEDIUM", "HIGH", "CINEMATIC" };
     constexpr int kPostFxLabelCount          = 5;
 
@@ -709,9 +891,11 @@ namespace Text {
 
     // Settings tab descriptions (index matches kSettingsTabs).
     constexpr const char* kTabDescriptions[] = {
-        "HUD, SHADOWS, PARTICLES, POST FX AND DIFFICULTY",
+        "HUD, V-SYNC, INPUT LATENCY AND DIFFICULTY",
+        "PRESET, CAMERA, SHADOWS, REFLECTIONS, AA, MSAA AND SSAO",
         "MOUSE AIM, INVERT AND POINTER LOCK",
-        "GAMEPAD STICK AIM, DEAD ZONE AND RUMBLE"
+        "GAMEPAD STICK AIM, DEAD ZONE AND RUMBLE",
+        "MASTER, AMBIENCE, EFFECTS AND INTERFACE VOLUME"
     };
 
     // Settings widget descriptions, in widget creation order.
@@ -725,9 +909,29 @@ namespace Text {
     constexpr const char* kDeadZoneHint      = "STICK DEAD ZONE: LOWER = MORE SENSITIVE";
     constexpr const char* kStickSensHint     = "GAMEPAD AIM RESPONSE SCALE";
     constexpr const char* kInvertStickHint   = "FLIP THE VERTICAL STICK DIRECTION";
-    constexpr const char* kPostFxHint        = "BLOOM, FXAA, TONEMAP, VIGNETTE AND COLOR GRADING";
+    constexpr const char* kPostFxHint        = "CHOOSE A LOOK, THEN FINE-TUNE THE CONTROLS BELOW";
     constexpr const char* kVibrationHint     = "RUMBLE STRENGTH: TURN OFF IF YOUR PAD DISCONNECTS";
-    constexpr const char* kQualityHint       = "ADAPTS SHADOW RESOLUTION AND PARTICLE BUDGET";
+    constexpr const char* kMasterVolumeHint  = "OVERALL LOUDNESS OF EVERY SOUND IN THE GAME";
+    constexpr const char* kMusicVolumeHint   = "LAKE AMBIENCE, HUNTING HORNS AND FANFARES";
+    constexpr const char* kSfxVolumeHint     = "SHOTGUN, RELOAD, IMPACTS, SPLASHES AND DUCKS";
+    constexpr const char* kUiVolumeHint      = "MENU TICKS, TOGGLE BLIPS AND CONFIRM CHIMES";
+    constexpr const char* kMuteHint          = "SILENCE ALL AUDIO WHILE KEEPING YOUR VOLUME LEVELS";
+    constexpr const char* kQualityHint       = "FLORA DENSITY AND PARTICLE BUDGET FOR THE WORLD";
+    constexpr const char* kShadowHint        = "DIRECTIONAL SHADOW RESOLUTION: OFF, 1024 TO 3072";
+    constexpr const char* kFovHint           = "VERTICAL FIELD OF VIEW: 55 TO 90 DEGREES IN 1-DEGREE STEPS";
+    constexpr const char* kExposureHint      = "SCENE BRIGHTNESS BEFORE TONEMAPPING";
+    constexpr const char* kBloomHint         = "STRENGTH OF THE WARM HDR GLOW AROUND HIGHLIGHTS";
+    constexpr const char* kVignetteHint      = "DARKEN THE CORNERS TO DRAW THE EYE TO THE TARGET";
+    constexpr const char* kFilmGrainHint     = "FINE ANALOG TEXTURE OVER THE 3D IMAGE";
+    constexpr const char* kChromaticHint     = "SUBTLE COLOR FRINGING NEAR THE SCREEN EDGES";
+    constexpr const char* kFxaaHint          = "SMOOTH JAGGED EDGES IN THE 3D SCENE";
+    constexpr const char* kTonemapHint       = "FILMIC ACES HIGHLIGHT ROLLOFF AND COLOR RESPONSE";
+    constexpr const char* kGraphicsPresetHint = "LOW, MEDIUM, HIGH OR ULTRA AUTOMATICALLY CONFIGURE GRAPHICS";
+    constexpr const char* kReflectionHint    = "ENVIRONMENT REFLECTIONS ON WATER, WET WOOD AND POLISHED METAL";
+    constexpr const char* kAntiAliasingHint  = "OFF, POST FXAA OR TEMPORAL TAA FOR MOVING EDGES";
+    constexpr const char* kMsaaHint          = "HARDWARE MULTISAMPLE COVERAGE: 2X, 4X OR 8X";
+    constexpr const char* kSsaoHint          = "SCREEN-SPACE CONTACT SHADOWS IN CREVICES AND UNDER OBJECTS";
+    constexpr const char* kPostProcessingHint = "HDR BLOOM, COLOR GRADING, TONEMAP AND LENS EFFECTS";
     constexpr const char* kResetDefaultsHint = "RESTORE ALL SETTINGS TO THEIR DEFAULT VALUES";
     constexpr const char* kBackHint          = "RETURN TO THE MAIN MENU (OR PRESS ESC / B)";
 }

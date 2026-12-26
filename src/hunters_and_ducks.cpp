@@ -2,11 +2,49 @@
 // See include/game_config.h for all tunable values and game::SetupBindings
 // in src/game_config.cpp for the default input layout.
 #include "hunters_and_ducks.h"
+#include <algorithm>
 #include <chrono>
 
 using namespace lightfeather;
 namespace rul = game::Rules;
 namespace tmg = game::Timing;
+namespace txt = game::Text;
+
+namespace {
+
+// One physical input must not drive two actions in the same context: a Cancel
+// bound to LMB would otherwise close the game on the click that starts a hunt.
+bool BindingCollides(const Input::Binding& a, const Input::Binding& b) {
+    if (a.source != b.source || a.code != b.code) return false;
+    if (a.source == Input::Binding::Source::Axis) {
+        return (a.direction > 0.0f) == (b.direction > 0.0f);
+    }
+    return true;
+}
+
+bool RebindConflicts(Input& input, Input::ActionId id, const Input::Binding& candidate) {
+    // F3 is reserved by the runtime profiler outside the binding contexts.
+    if (candidate.source == Input::Binding::Source::Key && candidate.code == 0x72) return true;
+    auto conflictsIn = [&](const char* name) {
+        InputContext* context = input.GetContext(name);
+        if (!context) return false;
+        const int first = (int)GameAction::MoveLeft;
+        const int last = (int)GameAction::ToggleMouse;
+        for (int raw = first; raw <= last; ++raw) {
+            if ((Input::ActionId)raw == id) continue;
+            for (const auto& existing : context->GetBindings((Input::ActionId)raw)) {
+                if (BindingCollides(existing, candidate)) return true;
+            }
+        }
+        return false;
+    };
+    // Fire exists only in gameplay. Every other rebindable action is mirrored
+    // to the menu, so its candidates must be unique in both contexts.
+    if (id == game::Aid(GameAction::Fire)) return conflictsIn("gameplay");
+    return conflictsIn("menu") || conflictsIn("gameplay");
+}
+
+} // namespace
 
 void HuntersAndDucks::Initialize(Engine& engine) {
     m_engine = &engine;
@@ -16,18 +54,32 @@ void HuntersAndDucks::Initialize(Engine& engine) {
         std::chrono::high_resolution_clock::now().time_since_epoch().count());
     m_rng.seed(seed);
     LoadConfig();
-    game::SetupBindings(engine.GetInput());
-    ApplyInputSettings(engine.GetInput());
-    engine.GetInput().LoadBindings(game::Files::kBindings); // user rebinds override defaults
-    engine.GetInput().UseRawMouse(true);                    // precise deltas for pointer lock
+    Input& input = engine.GetInput();
+    game::SetupBindings(input);
+    ApplyInputSettings(input);
+    if (input.LoadBindings(game::Files::kBindings) &&
+        !game::HasRequiredBindings(input)) {
+        // A truncated user file can load "successfully" while leaving actions
+        // unbound. Restore usable defaults and repair the file on disk.
+        game::SetupBindings(input);
+        input.SaveBindings(game::Files::kBindings);
+    }
+    input.UseRawMouse(true);                    // precise deltas for pointer lock
     ApplyRelativeMouse(engine.GetInput());
     engine.SetLowLatency(m_lowLatency); // 1 queued frame + waitable pacing
     engine.SetVSync(m_vsync);
     ApplyPostFxSettings();
     m_capturingRebind = false;
+    m_rebindOpenTime = 0.0f;
+    m_controlsNotice = nullptr;
+    m_controlsNoticeTimer = 0.0f;
     m_width = engine.Width();
     m_height = engine.Height();
     m_screen = Screen::Splash;
+    m_transitionFrom = Screen::Splash;
+    m_transitionStyle = TransitionStyle::Curtain;
+    m_transitionTimer = 0.0f;
+    m_loadingElapsed = 0.0f;
     m_splashTimer = 0.0f;
     m_blinkTimer = 0.0f;
     m_sceneTime = 0.0f;
@@ -72,6 +124,14 @@ void HuntersAndDucks::Initialize(Engine& engine) {
 
     LoadArtAssets(engine.GetRenderer());
     BuildSceneMeshes(engine.GetRenderer());
+
+    // Audio is optional: a missing endpoint or asset pack leaves the game silent.
+    m_audioUiFocus = -1;
+    m_audio = std::make_unique<game::GameAudio>();
+    m_audio->Initialize(engine);
+    ApplyAudioSettings();
+    m_audio->StartAmbience();
+
     // First-run rebuild of every saved artifact after defaults were migrated.
     SaveConfig();
 }
@@ -135,6 +195,7 @@ void HuntersAndDucks::Update(float dt, Input& input) {
             m_engine->SetVSync(m_vsync);
             m_engine->SetLowLatency(m_lowLatency);
             ApplyPostFxSettings();
+            ApplyAudioSettings();
         }
     }
 
@@ -148,8 +209,17 @@ void HuntersAndDucks::Update(float dt, Input& input) {
     m_blinkTimer += dt;
     if (m_ui) m_ui->SetTime(m_blinkTimer); // drives focus pulse/animations
 
-    const bool esc = input.ActionPressed(game::Aid(GameAction::Cancel));
-    const bool enter = input.ActionPressed(game::Aid(GameAction::Confirm));
+    const bool transitionLock = m_transitionTimer > 0.0f;
+    if (m_transitionTimer > 0.0f) {
+        m_transitionTimer = (std::max)(0.0f, m_transitionTimer - dt);
+    }
+    if (m_controlsNoticeTimer > 0.0f) {
+        m_controlsNoticeTimer = (std::max)(0.0f, m_controlsNoticeTimer - dt);
+        if (m_controlsNoticeTimer <= 0.0f) m_controlsNotice = nullptr;
+    }
+
+    const bool esc = !transitionLock && input.ActionPressed(game::Aid(GameAction::Cancel));
+    const bool enter = !transitionLock && input.ActionPressed(game::Aid(GameAction::Confirm));
     // ActionRepeated: pressed once, then repeats while held (keys, D-Pad, stick).
     const auto aUp    = game::Aid(GameAction::MoveUp);
     const auto aDown  = game::Aid(GameAction::MoveDown);
@@ -161,13 +231,18 @@ void HuntersAndDucks::Update(float dt, Input& input) {
     m_navRight = input.ActionPressed(aRight) || input.ActionRepeated(aRight, tmg::kHorizontalRepeatDelay, tmg::kHorizontalRepeatPeriod);
     m_navAccept = enter;
     m_navCancel = esc;
+    if (transitionLock) {
+        m_navUp = m_navDown = m_navLeft = m_navRight = false;
+        m_navAccept = m_navCancel = false;
+    }
 
     const Screen screenBefore = m_screen;
     switch (m_screen) {
     case Screen::Splash:
         m_splashTimer += dt;
         if (enter || m_splashTimer > tmg::kSplashSeconds) {
-            m_screen = Screen::Menu;
+            if (enter && m_audio) m_audio->PlayUi(game::UiSound::Accept);
+            ChangeScreen(Screen::Menu);
             // The same Enter press must not activate the first menu widget.
             m_navAccept = false;
             m_navUp = m_navDown = m_navLeft = m_navRight = false;
@@ -175,7 +250,10 @@ void HuntersAndDucks::Update(float dt, Input& input) {
         break;
     case Screen::Menu:
         // Widget navigation/activation lives in RenderMenu.
-        if (esc) m_wantsQuit = true;
+        if (esc) {
+            if (m_audio) m_audio->PlayUi(game::UiSound::Back);
+            m_wantsQuit = true;
+        }
         break;
     case Screen::Settings:
         break;
@@ -185,33 +263,69 @@ void HuntersAndDucks::Update(float dt, Input& input) {
         if (m_capturingRebind) {
             if (esc) {
                 m_capturingRebind = false;
+                if (m_audio) m_audio->PlayUi(game::UiSound::Back);
+                m_controlsNotice = txt::kRebindCancelledNotice;
+                m_controlsNoticeTimer = tmg::kControlsNoticeSeconds;
                 input.ClearEvents();
+                m_navUp = m_navDown = m_navLeft = m_navRight = false;
+                m_navAccept = m_navCancel = false;
             } else {
                 Input::Binding b;
                 if (input.CaptureBinding(b)) {
                     const auto id = m_rebindAction;
+                    if (RebindConflicts(input, id, b)) {
+                        m_capturingRebind = false;
+                        m_controlsNotice = txt::kRebindConflictNotice;
+                        m_controlsNoticeTimer = tmg::kControlsNoticeSeconds;
+                        if (m_audio) m_audio->PlayUi(game::UiSound::Back);
+                        input.ClearEvents();
+                        m_navUp = m_navDown = m_navLeft = m_navRight = false;
+                        m_navAccept = m_navCancel = false;
+                        break;
+                    }
                     if (auto* play = input.GetContext("gameplay")) play->SetBindings(id, { b });
                     // Keep menu navigation in sync for movement/cancel rebinds.
                     if (id != game::Aid(GameAction::Fire)) {
                         if (auto* menu = input.GetContext("menu")) menu->SetBindings(id, { b });
                     }
                     input.SaveBindings(game::Files::kBindings);
+                    if (m_audio) m_audio->PlayUi(game::UiSound::Accept);
                     m_capturingRebind = false;
+                    m_controlsNotice = txt::kBindingSavedNotice;
+                    m_controlsNoticeTimer = tmg::kControlsNoticeSeconds;
+                    m_navUp = m_navDown = m_navLeft = m_navRight = false;
+                    m_navAccept = m_navCancel = false;
                 }
             }
         }
         break;
     }
+    case Screen::Loading:
+        // The briefing is a short, deterministic part of the launch sequence.
+        // Gameplay only becomes interactive after the last curtain has opened.
+        m_loadingElapsed = (std::min)(m_loadingElapsed + dt, tmg::kLoadingSeconds);
+        if (m_loadingElapsed >= tmg::kLoadingSeconds) {
+            ChangeScreen(Screen::Playing);
+            // Reset/StartWave ran while the menu was still active. Announce the
+            // first wave now, when the loading curtain hands over to gameplay.
+            if (m_audio) m_audio->PlayWaveStart();
+            m_navAccept = false;
+        }
+        break;
     case Screen::Playing:
         if (esc) {
             StopVibration(input);
-            m_screen = Screen::Paused;
+            if (m_audio) m_audio->PlayUi(game::UiSound::Back);
+            ChangeScreen(Screen::Paused);
             break;
         }
-        UpdatePlaying(dt, input);
+        if (!transitionLock) UpdatePlaying(dt, input);
         break;
     case Screen::Paused:
-        if (esc) m_screen = Screen::Playing;
+        if (esc) {
+            if (m_audio) m_audio->PlayUi(game::UiSound::Accept);
+            ChangeScreen(Screen::Playing);
+        }
         break;
     case Screen::GameOver:
     case Screen::Victory:
@@ -221,10 +335,14 @@ void HuntersAndDucks::Update(float dt, Input& input) {
         UpdatePopups(dt);
         if (esc) {
             StopVibration(input);
-            m_screen = Screen::Menu;
+            if (m_audio) m_audio->PlayUi(game::UiSound::Back);
+            ChangeScreen(Screen::Menu);
         }
         break;
     }
+
+    // Spatial listener follows the active camera; delayed one-shots advance here.
+    UpdateAudio(dt);
 
     // Never lose a pending settings change on quit.
     if (m_wantsQuit && m_configSavePending) SaveConfig();

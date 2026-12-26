@@ -138,25 +138,40 @@ public:
     void AddEllipsoidColored(const Vec3& center, const Vec3& radii, int latSeg, int lonSeg,
                              ColorFn colorFn) {
         if (latSeg < 2 || lonSeg < 3) return;
-        auto pointAt = [&](float phi, float theta) -> Vec3 {
-            const float cp = std::cos(phi);
-            const float sp = std::sin(phi);
-            return { center.x + cp * std::cos(theta) * radii.x,
-                     center.y + sp * radii.y,
-                     center.z + cp * std::sin(theta) * radii.z };
+        const uint32_t base = (uint32_t)vertices.size();
+        auto pointAt = [&](int lat, int lon, const Vec3& n) -> Vertex3D {
+            const float phi = -kPi * 0.5f + kPi * (float)lat / (float)latSeg;
+            const float theta = kTwoPi * (float)lon / (float)lonSeg;
+            const float cp = std::cos(phi), sp = std::sin(phi);
+            const Vec3 p{ center.x + cp * std::cos(theta) * radii.x,
+                          center.y + sp * radii.y,
+                          center.z + cp * std::sin(theta) * radii.z };
+            const Color c = colorFn(p);
+            return { p.x, p.y, p.z, n.x, n.y, n.z, c.r, c.g, c.b, c.a };
         };
+        // Shared surface vertices keep normals continuous across every row and
+        // column. The colour callback is sampled per vertex, which produces
+        // smooth plumage, rock, foliage and cloud gradients from vertex paint.
+        for (int lat = 0; lat <= latSeg; ++lat) {
+            const float phi = -kPi * 0.5f + kPi * (float)lat / (float)latSeg;
+            const float cp = std::cos(phi), sp = std::sin(phi);
+            for (int lon = 0; lon <= lonSeg; ++lon) {
+                const float theta = kTwoPi * (float)lon / (float)lonSeg;
+                const Vec3 n = Normalize(Vec3{ cp * std::cos(theta) / (std::max)(radii.x, 0.001f),
+                                               sp / (std::max)(radii.y, 0.001f),
+                                               cp * std::sin(theta) / (std::max)(radii.z, 0.001f) });
+                vertices.push_back(pointAt(lat, lon, n));
+            }
+        }
+        const uint32_t stride = (uint32_t)lonSeg + 1u;
         for (int lat = 0; lat < latSeg; ++lat) {
-            const float phi0 = -kPi * 0.5f + kPi * (float)lat / (float)latSeg;
-            const float phi1 = -kPi * 0.5f + kPi * (float)(lat + 1) / (float)latSeg;
             for (int lon = 0; lon < lonSeg; ++lon) {
-                const float theta0 = kTwoPi * (float)lon / (float)lonSeg;
-                const float theta1 = kTwoPi * (float)(lon + 1) / (float)lonSeg;
-                const Vec3 p0 = pointAt(phi0, theta0);
-                const Vec3 p1 = pointAt(phi0, theta1);
-                const Vec3 p2 = pointAt(phi1, theta1);
-                const Vec3 p3 = pointAt(phi1, theta0);
-                const Vec3 mid = (p0 + p1 + p2 + p3) * 0.25f;
-                AddQuad(p0, p3, p2, p1, colorFn(mid));
+                const uint32_t i0 = base + (uint32_t)lat * stride + (uint32_t)lon;
+                const uint32_t i1 = i0 + 1u;
+                const uint32_t i3 = i0 + stride;
+                const uint32_t i2 = i3 + 1u;
+                indices.push_back(i0); indices.push_back(i3); indices.push_back(i2);
+                indices.push_back(i0); indices.push_back(i2); indices.push_back(i1);
             }
         }
     }
@@ -189,8 +204,8 @@ float PondDistance(float x, float z) {
 // Landscape
 // ------------------------------------------------------------
 void BuildTerrainMesh(MeshBuilder& mb) {
-    constexpr int cellsX = 52;
-    constexpr int cellsZ = 44;
+    constexpr int cellsX = 76;
+    constexpr int cellsZ = 62;
     constexpr float xMin = -78.0f, xMax = 78.0f;
     constexpr float zMin = -88.0f, zMax = 36.0f;
 
@@ -215,7 +230,13 @@ void BuildTerrainMesh(MeshBuilder& mb) {
             hill = MixColor(hill, Colors::kHillFar, Clamp((d - 2.2f) / 1.1f, 0.0f, 1.0f));
             c = MixColor(c, hill, high);
         }
-        return c;
+        // Fine mottling reads as clover, dry grass and fallen leaves across the
+        // banks while remaining completely static (no per-frame texture cost).
+        const float patch = 0.5f + 0.5f * std::sin(x * 1.17f + std::sin(z * 0.31f) * 2.1f) *
+                                          std::cos(z * 1.43f - x * 0.19f);
+        const Color warm = { 0.47f, 0.47f, 0.23f, 1.0f };
+        c = MixColor(c, warm, 0.09f + 0.13f * patch * (1.0f - high));
+        return ScaleColor(c, 0.91f + 0.15f * patch);
     };
 
     auto pointAt = [](float x, float z) -> Vec3 {
@@ -241,8 +262,8 @@ void BuildTerrainMesh(MeshBuilder& mb) {
 }
 
 void BuildWaterMesh(MeshBuilder& mb) {
-    constexpr int rings = 8;
-    constexpr int segs = 48;
+    constexpr int rings = 12;
+    constexpr int segs = 68;
     const float cx = World::kPondCenterX;
     const float cz = World::kPondCenterZ;
     const float rx = World::kPondRadiusX * 1.035f;
@@ -259,11 +280,17 @@ void BuildWaterMesh(MeshBuilder& mb) {
         Color c = MixColor(Colors::kWaterDeep, Colors::kWater, Clamp(rMid * 1.28f, 0.0f, 1.0f));
         c = MixColor(c, Colors::kWaterLight, SmoothStep(0.72f, 1.0f, rMid) * 0.42f);
         for (int seg = 0; seg < segs; ++seg) {
+            // Thin irregular bands break up the specular sheet into readable
+            // ripples, especially when animated light and particles cross it.
+            const float wave = std::sin((float)seg * 0.83f + (float)ring * 2.15f) *
+                               std::sin((float)seg * 0.27f - (float)ring * 1.37f);
+            const Color cell = ScaleColor(MixColor(c, Colors::kWaterShimmer,
+                                                  0.045f + 0.025f * wave), 0.96f + 0.075f * wave);
             const Vec3 inner0 = ringPoint(ring, seg);
             const Vec3 inner1 = ringPoint(ring, seg + 1);
             const Vec3 outer0 = ringPoint(ring + 1, seg);
             const Vec3 outer1 = ringPoint(ring + 1, seg + 1);
-            mb.AddQuad(inner0, inner1, outer1, outer0, c);
+            mb.AddQuad(inner0, inner1, outer1, outer0, cell);
         }
     }
 }
@@ -335,6 +362,39 @@ void BuildDockMesh(MeshBuilder& mb) {
     }
 }
 
+void BuildLanternMesh(MeshBuilder& mb) {
+    // Wrought-iron frame for the oil lamp on the far dock post. The glowing
+    // glass is a separate mesh so emissive material affects only the flame.
+    const Vec3 c{ -2.02f, 1.48f, 5.62f };
+    const Color iron = Colors::kGunMetal;
+    const Color ironLight = MixColor(Colors::kGunMetal, Colors::kSunLight, 0.34f);
+    mb.AddBoxBounds(c.x - 0.16f, c.y - 0.23f, c.z - 0.16f,
+                    c.x + 0.16f, c.y - 0.17f, c.z + 0.16f, iron);
+    mb.AddBoxBounds(c.x - 0.19f, c.y + 0.14f, c.z - 0.19f,
+                    c.x + 0.19f, c.y + 0.21f, c.z + 0.19f, iron);
+    mb.AddCylinder({ c.x, c.y + 0.21f, c.z }, 0.24f, 0.035f, 0.16f, 12,
+                   ironLight, iron, true, true);
+    for (int ix = -1; ix <= 1; ix += 2) {
+        for (int iz = -1; iz <= 1; iz += 2) {
+            mb.AddBoxBounds(c.x + (float)ix * 0.145f - 0.018f, c.y - 0.18f,
+                            c.z + (float)iz * 0.145f - 0.018f,
+                            c.x + (float)ix * 0.145f + 0.018f, c.y + 0.15f,
+                            c.z + (float)iz * 0.145f + 0.018f, iron);
+        }
+    }
+}
+
+void BuildLanternGlassMesh(MeshBuilder& mb) {
+    const Vec3 c{ -2.02f, 1.48f, 5.62f };
+    const Color glow = { 1.0f, 0.58f, 0.20f, 1.0f };
+    mb.AddEllipsoidColored(c, { 0.120f, 0.166f, 0.120f }, 10, 16, [&](const Vec3& p) {
+        const float t = Clamp((p.y - (c.y - 0.166f)) / 0.332f, 0.0f, 1.0f);
+        return MixColor(glow, Color{ 1.0f, 0.88f, 0.54f, 1.0f }, 0.16f + 0.42f * t);
+    });
+    mb.AddEllipsoid({ c.x, c.y - 0.065f, c.z }, { 0.030f, 0.092f, 0.030f }, 6, 10,
+                    { 1.0f, 0.91f, 0.66f, 1.0f });
+}
+
 void AddPine(MeshBuilder& mb, const Vec3& base, float height, float widthMul, std::mt19937& rng) {
     const Color trunk = MixColor(Colors::kTrunk, Colors::kDockPost, RandFloat(rng, 0.0f, 0.5f));
     mb.AddCylinder(base, 0.17f * widthMul, 0.10f * widthMul, height * 0.34f, 6,
@@ -371,8 +431,11 @@ void AddLeafyTree(MeshBuilder& mb, const Vec3& base, float height, float widthMu
                     MixColor(Colors::kLeafB, Colors::kGrassLight, 0.28f));
 }
 
-void BuildPlantsMesh(MeshBuilder& mb) {
+void BuildPlantsMesh(MeshBuilder& mb, float density) {
     std::mt19937 rng(20260424u);
+    auto denseCount = [&](int base) {
+        return (std::max)(4, (int)std::lround((float)base * density));
+    };
 
     auto aroundPond = [&](float d) -> Vec3 {
         const float ang = RandFloat(rng, 0.0f, kTwoPi);
@@ -388,7 +451,7 @@ void BuildPlantsMesh(MeshBuilder& mb) {
     };
 
     // Pines around the lake and on the far hills.
-    for (int placed = 0; placed < 44;) {
+    for (int placed = 0; placed < denseCount(44);) {
         Vec3 p = aroundPond(RandFloat(rng, 1.18f, 2.72f));
         if (!inBounds(p) || onDockLane(p.x, p.z)) continue;
         if (p.z > 14.0f && std::fabs(p.x) < 8.0f) continue;
@@ -400,7 +463,7 @@ void BuildPlantsMesh(MeshBuilder& mb) {
     }
 
     // Broadleaf trees closer to the shore.
-    for (int placed = 0; placed < 24;) {
+    for (int placed = 0; placed < denseCount(24);) {
         Vec3 p = aroundPond(RandFloat(rng, 1.18f, 2.25f));
         if (!inBounds(p) || onDockLane(p.x, p.z)) continue;
         if (p.z > 12.0f && std::fabs(p.x) < 7.5f) continue;
@@ -412,7 +475,7 @@ void BuildPlantsMesh(MeshBuilder& mb) {
     }
 
     // Bushes.
-    for (int placed = 0; placed < 34;) {
+    for (int placed = 0; placed < denseCount(34);) {
         Vec3 p = aroundPond(RandFloat(rng, 1.06f, 1.55f));
         if (!inBounds(p) || onDockLane(p.x, p.z)) continue;
         const float y = game::TerrainHeight(p.x, p.z);
@@ -431,7 +494,7 @@ void BuildPlantsMesh(MeshBuilder& mb) {
     }
 
     // Rocks along the bank.
-    for (int placed = 0; placed < 22;) {
+    for (int placed = 0; placed < denseCount(22);) {
         Vec3 p = aroundPond(RandFloat(rng, 1.02f, 1.48f));
         if (!inBounds(p) || onDockLane(p.x, p.z)) continue;
         const float y = game::TerrainHeight(p.x, p.z);
@@ -445,11 +508,11 @@ void BuildPlantsMesh(MeshBuilder& mb) {
     }
 
     // Cattail / reed clusters at the water's edge.
-    for (int placed = 0; placed < 30;) {
+    for (int placed = 0; placed < denseCount(30);) {
         Vec3 p = aroundPond(RandFloat(rng, 0.93f, 1.035f));
         if (!inBounds(p) || onDockLane(p.x, p.z)) continue;
         if (p.z > 10.0f && std::fabs(p.x) < 5.0f) continue;
-        const int stems = 4 + RandInt(rng, 0, 3);
+        const int stems = 4 + RandInt(rng, 0, density > 1.10f ? 4 : 3);
         for (int s = 0; s < stems; ++s) {
             const float ox = RandFloat(rng, -0.42f, 0.42f);
             const float oz = RandFloat(rng, -0.42f, 0.42f);
@@ -464,7 +527,7 @@ void BuildPlantsMesh(MeshBuilder& mb) {
     }
 
     // Lily pads and a few blossoms on the calm water.
-    for (int placed = 0; placed < 26;) {
+    for (int placed = 0; placed < denseCount(26);) {
         Vec3 p = aroundPond(RandFloat(rng, 0.32f, 0.82f));
         if (std::fabs(p.x) < 3.0f && p.z > 2.5f) {
             continue;
@@ -483,12 +546,13 @@ void BuildPlantsMesh(MeshBuilder& mb) {
     }
 
     // Sedge tufts soften the shoreline and catch the low sun.
-    for (int placed = 0; placed < 82;) {
+    for (int placed = 0; placed < denseCount(82);) {
         Vec3 p = aroundPond(RandFloat(rng, 1.035f, 1.47f));
         if (!inBounds(p) || onDockLane(p.x, p.z)) continue;
         const float y = game::TerrainHeight(p.x, p.z);
         if (y < World::kWaterLevel + 0.02f) continue;
-        for (int blade = 0; blade < 4; ++blade) {
+        const int bladeCount = density > 1.10f ? 6 : (density > 0.9f ? 5 : 4);
+        for (int blade = 0; blade < bladeCount; ++blade) {
             const float ox = RandFloat(rng, -0.16f, 0.16f);
             const float oz = RandFloat(rng, -0.16f, 0.16f);
             const float bh = RandFloat(rng, 0.22f, 0.58f);
@@ -830,7 +894,17 @@ void HuntersAndDucks::BuildSceneMeshes(Renderer& renderer) {
     MeshBuilder terrain;  BuildTerrainMesh(terrain);  m_terrainMesh = terrain.Commit(renderer);
     MeshBuilder water;    BuildWaterMesh(water);      m_waterMesh = water.Commit(renderer);
     MeshBuilder dock;     BuildDockMesh(dock);        m_dockMesh = dock.Commit(renderer);
-    MeshBuilder plants;   BuildPlantsMesh(plants);    m_plantsMesh = plants.Commit(renderer);
+    // Three flora builds let the live WORLD DETAIL option change density
+    // without rebuilding GPU buffers. Ultra also thickens reeds and sedges.
+    MeshBuilder plantsLight; BuildPlantsMesh(plantsLight, 0.72f);
+    m_plantsMeshLight = plantsLight.Commit(renderer);
+    MeshBuilder plants;      BuildPlantsMesh(plants, 1.00f);
+    m_plantsMesh = plants.Commit(renderer);
+    MeshBuilder plantsUltra; BuildPlantsMesh(plantsUltra, 1.28f);
+    m_plantsMeshUltra = plantsUltra.Commit(renderer);
+    MeshBuilder lantern;  BuildLanternMesh(lantern);  m_lanternMesh = lantern.Commit(renderer);
+    MeshBuilder lanternGlass; BuildLanternGlassMesh(lanternGlass);
+    m_lanternGlassMesh = lanternGlass.Commit(renderer);
     MeshBuilder clouds;   BuildCloudsMesh(clouds);    m_cloudsMesh = clouds.Commit(renderer);
     MeshBuilder backdrop; BuildBackdropMesh(backdrop); m_backdropMesh = backdrop.Commit(renderer);
     MeshBuilder ripple;   BuildRippleMesh(ripple);    m_rippleMesh = ripple.Commit(renderer);
@@ -921,20 +995,12 @@ lightfeather::Mat4 HuntersAndDucks::GunWorldMatrix() const {
 // ------------------------------------------------------------
 // 3D render pass
 // ------------------------------------------------------------
-void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
-    if (!renderer.IsReady() || !m_sceneBuilt) {
-        return;
-    }
-    using namespace lightfeather;
+void HuntersAndDucks::SceneCamera(Vec3& eye, Vec3& forward) const {
     namespace w = game::World;
-
     const bool firstPerson = (m_screen == Screen::Playing ||
                               m_screen == Screen::Paused ||
                               m_screen == Screen::GameOver ||
                               m_screen == Screen::Victory);
-
-    Vec3 eye;
-    Vec3 forward;
     if (firstPerson) {
         eye = w::kCameraPos;
         forward = AimDirection();
@@ -950,12 +1016,32 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
         forward = Normalize(TransformDir(RotationY(yaw) * RotationX(pitch),
                                          Vec3{ 0.0f, 0.0f, 1.0f }));
     }
+}
+
+void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
+    if (!renderer.IsReady() || !m_sceneBuilt) {
+        return;
+    }
+    using namespace lightfeather;
+    namespace w = game::World;
+
+    const bool firstPerson = (m_screen == Screen::Playing ||
+                              m_screen == Screen::Paused ||
+                              m_screen == Screen::GameOver ||
+                              m_screen == Screen::Victory);
+
+    Vec3 eye;
+    Vec3 forward;
+    SceneCamera(eye, forward);
 
     const float aspect = (m_height > 0) ? (float)m_width / (float)m_height : 1.0f;
     Render3DParams params;
     params.view = LookAtLH(eye, eye + forward, Vec3{ 0.0f, 1.0f, 0.0f });
-    params.projection = PerspectiveFovLH(game::Rules::kFovY, aspect,
+    const float fovRadians = m_fieldOfView * (kPi / 180.0f);
+    params.projection = PerspectiveFovLH(fovRadians, aspect,
                                          game::Rules::kNearPlane, game::Rules::kFarPlane);
+    params.nearPlane = game::Rules::kNearPlane;
+    params.farPlane = game::Rules::kFarPlane;
     params.cameraPos = eye;
     params.lightDir = w::kLightDir;
     params.lightColor = game::Colors::kSunLight;
@@ -964,6 +1050,16 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
     params.fogStart = w::kFogStart;
     params.fogEnd = w::kFogEnd;
     params.fogAmount = w::kFogAmount;
+    // Warm golden-hour environment used by reflective materials.
+    params.reflectionSkyColor = Color{ 0.86f, 0.69f, 0.47f, 1.0f };
+    params.reflectionGroundColor = Color{ 0.10f, 0.24f, 0.25f, 1.0f };
+    // Warm practical light from the dock lantern. It complements the low sun
+    // and gives close timber, reeds and water a soft amber kick.
+    params.pointLightCount = 1;
+    params.pointLights[0].position = Vec3{ -2.02f, 1.52f, 5.62f };
+    params.pointLights[0].color = Color{ 1.00f, 0.58f, 0.25f, 1.0f };
+    params.pointLights[0].intensity = 1.15f;
+    params.pointLights[0].range = 10.0f;
     m_lastViewProj = params.projection * params.view;
 
     // Directional shadow pass: render casters into a depth map from the sun.
@@ -1013,6 +1109,32 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
                       Scaling(-1.0f, 1.0f, 1.0f);
     }
 
+    // Reflection quality drives geometry-backed environment reflections in the
+    // renderer: glossy water, damp dock timber, polished metal and feather sheen.
+    int reflectionLevel = 0;
+    switch (m_reflectionQuality) {
+    case ReflectionQuality::Off:    reflectionLevel = 0; break;
+    case ReflectionQuality::Low:    reflectionLevel = 1; break;
+    case ReflectionQuality::Medium: reflectionLevel = 2; break;
+    case ReflectionQuality::High:   reflectionLevel = 3; break;
+    }
+    const float waterReflectivity = reflectionLevel == 0 ? 0.0f
+        : (reflectionLevel == 1 ? 0.22f : (reflectionLevel == 2 ? 0.42f : 0.62f));
+    const float waterRoughness = reflectionLevel == 0 ? 1.0f
+        : (reflectionLevel == 1 ? 0.34f : (reflectionLevel == 2 ? 0.22f : 0.13f));
+    const float dockReflectivity = reflectionLevel == 0 ? 0.0f
+        : (reflectionLevel == 1 ? 0.028f : (reflectionLevel == 2 ? 0.062f : 0.105f));
+    const float dockRoughness = reflectionLevel == 0 ? 1.0f
+        : (reflectionLevel == 1 ? 0.66f : (reflectionLevel == 2 ? 0.50f : 0.40f));
+    const float gunReflectivity = reflectionLevel == 0 ? 0.0f
+        : (reflectionLevel == 1 ? 0.075f : (reflectionLevel == 2 ? 0.150f : 0.250f));
+    const float gunRoughness = reflectionLevel == 0 ? 1.0f
+        : (reflectionLevel == 1 ? 0.36f : (reflectionLevel == 2 ? 0.24f : 0.17f));
+    const float featherReflectivity = reflectionLevel == 0 ? 0.0f
+        : (reflectionLevel == 1 ? 0.025f : (reflectionLevel == 2 ? 0.060f : 0.100f));
+    const float featherRoughness = reflectionLevel == 0 ? 1.0f
+        : (reflectionLevel == 1 ? 0.48f : (reflectionLevel == 2 ? 0.38f : 0.30f));
+
     // Batch ducks by species and part (body / right wing / left wing) so each
     // group renders with one instanced draw call instead of one per duck.
     auto drawDucksInstanced = [&]() {
@@ -1033,20 +1155,26 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
                 if (m_instWorlds.empty()) continue;
                 const Renderer::MeshId mesh = (part == 0) ? m_duckBodyMesh[t] : m_duckWingMesh[t];
                 renderer.DrawMeshInstanced(mesh, m_instWorlds.data(), m_instTints.data(),
-                                           (int)m_instWorlds.size());
+                                           (int)m_instWorlds.size(),
+                                           MaterialParams{ 0.24f, 38.0f, 0.025f, 0.0f,
+                                                           featherReflectivity, featherRoughness });
             }
         }
     };
 
     const Mat4 gunWorld = firstPerson ? GunWorldMatrix() : Mat4{};
-    // Quality preset owns both shadow resolution and particle budget. The
-    // renderer rebuilds its shadow target only when this integer changes.
-    const int shadowResolution = (m_effectsQuality == EffectsQuality::Performance) ? 1024
-        : (m_effectsQuality == EffectsQuality::Balanced) ? 1536 : 2048;
-    if (renderer.BeginShadowPass(lightVP, shadowResolution)) {
+    const Renderer::MeshId activePlants = (m_effectsQuality == EffectsQuality::Performance)
+        ? m_plantsMeshLight
+        : (m_effectsQuality == EffectsQuality::Balanced) ? m_plantsMesh
+        : (m_effectsQuality == EffectsQuality::High) ? m_plantsMesh
+        : m_plantsMeshUltra;
+    // Shadow quality is independent of world detail. The renderer rebuilds its
+    // shadow target only when this resolution integer changes.
+    const int shadowResolution = ShadowResolution();
+    if (shadowResolution > 0 && renderer.BeginShadowPass(lightVP, shadowResolution)) {
         renderer.DrawMesh(m_terrainMesh, Mat4{});
         renderer.DrawMesh(m_dockMesh, Mat4{});
-        renderer.DrawMesh(m_plantsMesh, Mat4{});
+        renderer.DrawMesh(activePlants, Mat4{});
         drawDucksInstanced();
         // The view-attached shotgun receives almost no visible world shadow;
         // skipping it saves a full shadow draw every frame.
@@ -1054,22 +1182,33 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
         params.shadowsEnabled = true;
         params.lightViewProj = lightVP;
         params.shadowMapSize = static_cast<float>(shadowResolution);
+        params.shadowStrength = 0.56f;
+        params.shadowBias = 0.0009f;
+        params.shadowNormalBias = 0.010f;
     }
 
     renderer.Begin3D(params);
 
     // Distant sun, mountains, then the playable lakeshore.
     renderer.DrawMesh(m_backdropMesh, Mat4{}, Color{ 1, 1, 1, 1 },
-                      lightfeather::MaterialParams{ 0.0f, 1.0f, 0.58f, 0.0f });
-    renderer.DrawMesh(m_terrainMesh, Mat4{});
-    renderer.DrawMesh(m_waterMesh, Mat4{}, Color{ 1.0f, 1.0f, 1.0f, 0.93f },
-                      lightfeather::MaterialParams{ 0.90f, 112.0f, 0.0f, 0.0f });
-    renderer.DrawMesh(m_dockMesh, Mat4{}, Color{ 1,1,1,1 },
-                      lightfeather::MaterialParams{ 0.06f, 18.0f, 0.0f, 0.0f });
-    renderer.DrawMesh(m_plantsMesh, Mat4{});
+                      MaterialParams{ 0.0f, 1.0f, 0.56f, 0.0f, 0.0f, 0.90f });
+    renderer.DrawMesh(m_terrainMesh, Mat4{}, Color{ 1, 1, 1, 1 },
+                      MaterialParams{ 0.025f, 12.0f, 0.0f, 0.0f, 0.0f, 0.86f });
+    renderer.DrawMesh(m_waterMesh, Mat4{}, Color{ 1.0f, 1.0f, 1.0f, 0.94f },
+                      MaterialParams{ 0.80f, 168.0f, 0.0f, 0.0f,
+                                      waterReflectivity, waterRoughness });
+    renderer.DrawMesh(m_dockMesh, Mat4{}, Color{ 1, 1, 1, 1 },
+                      MaterialParams{ 0.11f, 24.0f, 0.0f, 0.0f,
+                                      dockReflectivity, dockRoughness });
+    renderer.DrawMesh(activePlants, Mat4{}, Color{ 1, 1, 1, 1 },
+                      MaterialParams{ 0.04f, 16.0f, 0.0f, 0.0f, 0.02f, 0.72f });
+    renderer.DrawMesh(m_lanternMesh, Mat4{}, Color{ 1, 1, 1, 1 },
+                      MaterialParams{ 0.44f, 42.0f, 0.0f, 0.0f, 0.08f, 0.28f });
+    renderer.DrawMesh(m_lanternGlassMesh, Mat4{}, Color{ 1, 1, 1, 1 },
+                      MaterialParams{ 0.30f, 30.0f, 0.70f, 0.0f, 0.04f, 0.34f });
     renderer.DrawMesh(m_cloudsMesh,
                       Translation(Vec3{ std::sin(m_sceneTime * 0.02f) * 2.5f, 0.0f, 0.0f }),
-                      Color{ 1, 1, 1, 1 }, lightfeather::MaterialParams{ 0.0f, 1.0f, 0.34f, 0.0f });
+                      Color{ 1, 1, 1, 1 }, MaterialParams{ 0.0f, 1.0f, 0.35f, 0.0f, 0.0f, 0.90f });
 
     // Expanding rings on the pond.
     for (int i = 0; i < (int)(sizeof(kRippleSites) / sizeof(kRippleSites[0])); ++i) {
@@ -1129,8 +1268,9 @@ void HuntersAndDucks::RenderScene3D(Renderer& renderer) {
 
     // First-person shotgun only while a hunt is on screen.
     if (firstPerson) {
-        renderer.DrawMesh(m_gunMesh, gunWorld, Color{ 1,1,1,1 },
-                          lightfeather::MaterialParams{ 0.35f, 48.0f, 0.0f, 0.0f });
+        renderer.DrawMesh(m_gunMesh, gunWorld, Color{ 1, 1, 1, 1 },
+                          MaterialParams{ 0.50f, 68.0f, 0.015f, 0.0f,
+                                          gunReflectivity, gunRoughness });
     }
 
     renderer.End3D();

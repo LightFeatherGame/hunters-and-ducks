@@ -17,6 +17,7 @@ constexpr float kTwoPi = 6.28318530718f;
 } // namespace
 
 void HuntersAndDucks::Reset() {
+    if (m_audio) m_audio->CancelPending();
     m_score = 0;
     m_wave = 1;
     m_ducks.clear();
@@ -27,6 +28,10 @@ void HuntersAndDucks::Reset() {
 
     m_yaw = game::World::kBaseYaw;
     m_pitch = game::World::kBasePitch;
+    m_aimSource = AimSource::None;
+    m_aimMouseInitialized = false;
+    m_lastAimMouseX = 0;
+    m_lastAimMouseY = 0;
     m_recoil = 0.0f;
     m_gunRecoil = 0.0f;
     m_pumpTimer = 0.0f;
@@ -66,6 +71,9 @@ void HuntersAndDucks::StartWave(int wave) {
     }
     m_waveIntroTimer = rul::kWaveStartDelay;
     m_spawnTimer = rul::kFirstSpawnDelay;
+    // The initial wave is announced when Loading hands control to Playing.
+    // Intermission starts for later waves while this screen is already active.
+    if (m_screen == Screen::Playing && m_audio) m_audio->PlayWaveStart();
 }
 
 lightfeather::Vec3 HuntersAndDucks::DuckFlightPos(const Duck& duck, float t) const {
@@ -115,6 +123,8 @@ void HuntersAndDucks::SpawnDuck() {
     d.bankTarget = 0.0f;
     d.wingAngle = std::sin(d.flapPhase) * rul::kDuckFlapAmp;
     d.pos = DuckFlightPos(d, 0.0f);
+    d.quackTimer = RandFloat(m_rng, 0.45f, 2.30f);
+    d.quackPitch = RandFloat(m_rng, 0.90f, 1.10f);
     m_ducks.push_back(d);
 }
 
@@ -155,7 +165,10 @@ void HuntersAndDucks::UpdatePlaying(float dt, Input& input) {
 
     if (m_waveIntroTimer > 0.0f) m_waveIntroTimer = (std::max)(0.0f, m_waveIntroTimer - dt);
 
-    if (m_waveSpawned < m_waveTotal) {
+    // Keep the flock off-stage while the introduction banner is on screen.
+    // Previously m_waveIntroTimer was decremented but never consulted, so the
+    // first duck arrived while the banner still announced the wave.
+    if (m_waveSpawned < m_waveTotal && m_waveIntroTimer <= 0.0f) {
         m_spawnTimer -= dt;
         if (m_spawnTimer <= 0.0f) {
             SpawnDuck();
@@ -168,7 +181,7 @@ void HuntersAndDucks::UpdatePlaying(float dt, Input& input) {
 
     if (m_waveBagged >= m_quota) {
         if (m_wave >= rul::kMaxWaves) {
-            m_screen = Screen::Victory;
+            ChangeScreen(Screen::Victory);
             return;
         }
         m_intermissionActive = true;
@@ -182,7 +195,7 @@ void HuntersAndDucks::UpdatePlaying(float dt, Input& input) {
             if (d.active && !d.hit) { flying = true; break; }
         }
         if (!flying) {
-            m_screen = Screen::GameOver;
+            ChangeScreen(Screen::GameOver);
         }
     }
 }
@@ -275,6 +288,7 @@ void HuntersAndDucks::UpdateWeapon(float dt, Input& input) {
             m_reloadTimer = 0.0f;
             m_reloading = false;
             m_shells = rul::kMaxShells;
+            if (m_audio) m_audio->PlayReloadFinish();
         }
     }
 
@@ -286,6 +300,7 @@ void HuntersAndDucks::UpdateWeapon(float dt, Input& input) {
     if (m_shells <= 0) {
         m_reloading = true;
         m_reloadTimer = rul::kShellReloadTime;
+        if (m_audio) m_audio->PlayDryFire();
         return;
     }
 
@@ -309,6 +324,7 @@ void HuntersAndDucks::FireShotgun(Input& input) {
     m_recoil += rul::kRecoilPitchKick;
     m_gunRecoil = 1.0f;
     m_pumpTimer = 0.27f;
+    if (m_audio) m_audio->PlayShot();
 
     if (m_vibrationLevel > 0) {
         const auto& rumble = game::kVibrationLevels[m_vibrationLevel];
@@ -355,6 +371,7 @@ void HuntersAndDucks::FireShotgun(Input& input) {
             const Vec3 hit = eye + dir * tWater;
             if (game::IsOverWater(hit.x, hit.z)) {
                 SpawnSplash(hit, rul::kSplashParticles);
+                if (m_audio) m_audio->PlaySplash(hit, 0.92f, true);
             }
         }
     }
@@ -376,11 +393,17 @@ void HuntersAndDucks::HitDuck(Duck& duck, const Vec3& shotDir) {
     m_score += species.score;
     if (m_score > m_highScore) {
         m_highScore = m_score;
+        // Persist a record even if the player later abandons the hunt.
+        RequestConfigSave();
     }
     ++m_waveBagged;
     m_hitMarkerTimer = rul::kHitMarkerSeconds;
 
     SpawnFeathers(duck.pos, species, rul::kFeathersPerHit);
+    if (m_audio) m_audio->PlayHit(duck.pos, duck.type == game::kDuckTypeGolden);
+    if (m_waveBagged == m_quota && m_wave < rul::kMaxWaves && m_audio) {
+        m_audio->PlayWaveClear();
+    }
 
     ScorePopup popup;
     popup.world = duck.pos + Vec3{ 0.0f, 0.35f, 0.0f };
@@ -407,6 +430,12 @@ void HuntersAndDucks::UpdateDucks(float dt) {
         d.animTime += dt;
 
         if (!d.hit) {
+            d.quackTimer -= dt;
+            if (d.quackTimer <= 0.0f) {
+                const Vec3 velocity = (d.end - d.spawn) * (1.0f / (std::max)(0.5f, d.duration));
+                if (m_audio) m_audio->PlayQuack(d.pos, velocity, d.quackPitch, d.type);
+                d.quackTimer = RandFloat(m_rng, 1.9f, 4.8f);
+            }
             d.t += dt / (std::max)(0.1f, d.duration);
             if (d.t >= 1.0f) {
                 d.active = false; // escaped past the hunter
@@ -467,6 +496,10 @@ void HuntersAndDucks::UpdateDucks(float dt) {
                         AddParticle(p);
                     }
                 }
+                if (m_audio) {
+                    if (overWater) m_audio->PlaySplash(d.pos, 0.80f, false);
+                    else m_audio->PlayThud(d.pos, 0.85f);
+                }
             }
         } else {
             d.landedTime += dt;
@@ -523,8 +556,20 @@ int HuntersAndDucks::ParticleBudget() const {
     switch (m_effectsQuality) {
     case EffectsQuality::Performance: return (std::max)(48, rul::kMaxParticles / 2);
     case EffectsQuality::Balanced:    return (std::max)(48, (rul::kMaxParticles * 3) / 4);
-    case EffectsQuality::High:
-    default:                          return rul::kMaxParticles;
+    case EffectsQuality::High:        return rul::kMaxParticles;
+    case EffectsQuality::Ultra:
+    default:                          return (rul::kMaxParticles * 5) / 4;
+    }
+}
+
+int HuntersAndDucks::ShadowResolution() const {
+    switch (m_shadowQuality) {
+    case ShadowQuality::Off:    return 0;
+    case ShadowQuality::Low:    return 1024;
+    case ShadowQuality::Medium: return 1536;
+    case ShadowQuality::High:   return 2048;
+    case ShadowQuality::Ultra:
+    default:                    return 3072;
     }
 }
 
@@ -537,7 +582,7 @@ void HuntersAndDucks::AddParticle(const Particle& p) {
     if (budget == 0) return;
     // While sliding quality down, allow the vector to drain naturally back to
     // the smaller budget instead of releasing and reallocating storage.
-    const size_t activeBudget = (std::min)(budget, (size_t)rul::kMaxParticles);
+    const size_t activeBudget = budget;
     m_particles[(size_t)(m_particleCursor % activeBudget)] = p;
     m_particleCursor = (m_particleCursor + 1) % (int)activeBudget;
 }

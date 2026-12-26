@@ -1,38 +1,38 @@
 ﻿[
     {
         "file":  "ui_compass.tga",
-        "bytes":  262162,
-        "width":  256,
-        "height":  256
+        "bytes":  1048594,
+        "width":  512,
+        "height":  512
     },
     {
         "file":  "ui_emblem.tga",
-        "bytes":  1638418,
-        "width":  640,
-        "height":  640
+        "bytes":  6553618,
+        "width":  1280,
+        "height":  1280
     },
     {
         "file":  "ui_feather.tga",
-        "bytes":  294930,
-        "width":  384,
-        "height":  192
+        "bytes":  1179666,
+        "width":  768,
+        "height":  384
     },
     {
         "file":  "ui_paper.tga",
-        "bytes":  1048594,
-        "width":  512,
-        "height":  512
+        "bytes":  4194322,
+        "width":  1024,
+        "height":  1024
     },
     {
         "file":  "ui_shell.tga",
-        "bytes":  131090,
-        "width":  128,
-        "height":  256
+        "bytes":  524306,
+        "width":  256,
+        "height":  512
     },
     {
         "file":  "ui_vignette.tga",
-        "bytes":  1048594,
-        "width":  512,
-        "height":  512
+        "bytes":  4194322,
+        "width":  1024,
+        "height":  1024
     }
 ]
